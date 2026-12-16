@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: build
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest
@@ -17,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Rust
+        timeout-minutes: 20
         shell: bash
         run: |
           set -o pipefail
@@ -26,9 +30,11 @@ jobs:
           mkdir -p ../godot/bin
           cp target/release/simulador_core.dll ../godot/bin/
       - name: Godot export e teste
+        timeout-minutes: 12
         shell: bash
         run: |
-          set -o pipefail
+          set -exo pipefail
+          exec > >(tee -a log.txt) 2>&1
           base=https://github.com/godotengine/godot/releases/download/$GODOT-stable
           curl -sSLfo godot.zip $base/Godot_v$GODOT-stable_win64.exe.zip
           curl -sSLfo tpl.tpz $base/Godot_v$GODOT-stable_export_templates.tpz
@@ -37,14 +43,15 @@ jobs:
           mkdir -p "$T" dist
           unzip -qj tpl.tpz 'templates/windows_*x86_64*' -d "$T"
           G=./Godot_v$GODOT-stable_win64_console.exe
-          $G --headless --path godot --import 2>&1 | tee -a log.txt || true
-          $G --headless --path godot --export-release Windows ../dist/Simulador.exe 2>&1 | tee -a log.txt
+          timeout 180 $G --headless --path godot --import || true
+          timeout 180 $G --headless --path godot --export-release Windows ../dist/Simulador.exe
+          ls -l dist
           test -f dist/Simulador.exe
           test -f dist/simulador_core.dll
           code=0
           timeout 180 dist/Simulador.exe --headless --log-file "$(pwd -W)/smoke.txt" -- --smoke || code=$?
-          cat smoke.txt | tee -a log.txt
-          echo "saida do teste: $code" | tee -a log.txt
+          cat smoke.txt || true
+          echo "saida do teste: $code"
           test $code -eq 0
           grep -q "SMOKE OK" smoke.txt
       - name: Release
@@ -53,8 +60,10 @@ jobs:
           7z a Simulador-win64.zip ./dist/*
           gh release create v0.1.${{ github.run_number }} Simulador-win64.zip --target ${{ github.sha }} --title "Simulador v0.1.${{ github.run_number }}" --notes "Extraia tudo numa pasta e abra Simulador.exe (Winlator: use Vulkan/PanVK)."
       - name: Log de falha
-        if: failure()
+        if: failure() || cancelled()
         shell: bash
         run: |
-          { echo '```'; grep -nE -A6 "^error|ERROR:|panicked|FAILED" log.txt | head -60; tail -25 log.txt; echo '```'; } > falha.md
+          set +e +o pipefail
+          touch log.txt
+          { echo '```'; grep -nE -A6 "^error|ERROR:|panicked|FAILED" log.txt | head -60; echo ---; tail -30 log.txt; echo '```'; } > falha.md
           gh release create falha-${{ github.run_number }} --prerelease --target ${{ github.sha }} --title "falha ${{ github.run_number }}" --notes-file falha.md
