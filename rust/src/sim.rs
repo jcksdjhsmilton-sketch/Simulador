@@ -1,5 +1,5 @@
 //! Núcleo da simulação (Rust puro, sem tipos do Godot).
-//! Planeta procedural por seed, evolução do planeta, vida com mutações aleatórias.
+//! Planeta procedural por seed, evolução geológica em anos reais, vida com mutações aleatórias.
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -11,6 +11,8 @@ pub const AMP: f32 = 5.0;
 pub const CAP: usize = 800;
 pub const G: i32 = 8; // chunks por lado de cada face do cubo
 pub const V: usize = 17; // vértices por lado de cada chunk
+/// máximo de "anos biológicos" simulados por chamada (a geologia anda em anos reais)
+pub const BIO_MAX: f64 = 50.0;
 
 pub const N_STATS: usize = 16;
 pub const S_VIDA: usize = 0;
@@ -97,6 +99,21 @@ fn rumo_para(d: V3, alvo: V3) -> f32 {
     let (t1, t2) = base_tang(d);
     let t = sub(alvo, mul(d, dot(alvo, d)));
     dot(t, t2).atan2(dot(t, t1))
+}
+
+/// texto legível para anos (de dias a bilhões de anos)
+pub fn fmt_anos(a: f64) -> String {
+    if a >= 1.0e9 {
+        format!("{:.2} bilhões de anos", a / 1.0e9)
+    } else if a >= 1.0e6 {
+        format!("{:.1} milhões de anos", a / 1.0e6)
+    } else if a >= 1.0e3 {
+        format!("{:.1} mil anos", a / 1.0e3)
+    } else if a >= 1.0 {
+        format!("{:.0} anos", a)
+    } else {
+        format!("{:.0} dias", a * 365.25)
+    }
 }
 
 // ---------- aleatório ----------
@@ -326,6 +343,7 @@ pub struct Mundo {
     pub seed: i64,
     pub nseed: u32,
     pub p: Params,
+    /// idade do planeta em anos reais
     pub idade: f64,
     pub temp: f32,
     pub agua: f32,
@@ -341,6 +359,12 @@ pub struct Mundo {
     pub cn: Vec<V3>,
     pub cc: Vec<V3>,
     pub ci: Vec<i32>,
+    /// anos acumulados com o planeta habitável
+    pub anos_hab: f64,
+    /// anos habitáveis necessários para a vida surgir sozinha
+    pub espera: f64,
+    /// constante de tempo do resfriamento (anos)
+    pub tau_t: f64,
 }
 
 impl Default for Mundo {
@@ -381,9 +405,12 @@ impl Mundo {
             chuva: r.range(0.25, 0.85),
             mutacao: r.range(0.2, 0.6),
         };
+        let espera = r.range(30.0e6, 200.0e6) as f64;
+        let tau_t = r.range(80.0e6, 180.0e6) as f64;
         let su = seed as u64;
         let nseed = ((su ^ (su >> 32)) as u32).wrapping_mul(2_654_435_761);
-        let temp = 350.0 + (p.nucleo - 3000.0) / 20.0;
+        // planeta recém-formado: superfície de magma
+        let temp = 1200.0 + (p.nucleo - 1000.0) * 0.15;
         let mut m = Mundo {
             seed,
             nseed,
@@ -403,6 +430,9 @@ impl Mundo {
             cn: Vec::new(),
             cc: Vec::new(),
             ci: Vec::new(),
+            anos_hab: 0.0,
+            espera,
+            tau_t,
         };
         m.atualizar_bucket();
         m
@@ -488,7 +518,7 @@ impl Mundo {
         ]
     }
 
-    // ----- chunks -----
+    // ----- chunks (versão simples, usada nos testes) -----
     pub fn gerar_chunk(&mut self, face: i32, cx: i32, cy: i32) {
         let n = V;
         let b = n + 2;
@@ -553,28 +583,37 @@ impl Mundo {
     }
 
     // ----- tempo -----
-    pub fn avancar(&mut self, dt_total: f64) {
-        if dt_total <= 0.0 {
+    /// Avança `anos` anos reais. A geologia (resfriamento, água) usa o tempo real;
+    /// a biologia roda no máximo BIO_MAX anos-biológicos por chamada.
+    pub fn avancar(&mut self, anos: f64) {
+        if anos <= 0.0 {
             return;
         }
-        let n = ((dt_total / 0.5).ceil() as usize).clamp(1, 8);
-        let dt = (dt_total / (n as f64)) as f32;
+        self.fisica(anos);
+        let bio = anos.min(BIO_MAX);
+        let n = ((bio / 0.5).ceil() as usize).clamp(1, 8);
+        let dt = (bio / (n as f64)) as f32;
         for _ in 0..n {
-            self.tick(dt);
+            self.tick_bio(dt);
         }
-        self.idade += dt_total;
+        self.idade += anos;
     }
 
-    fn tick(&mut self, dt: f32) {
-        let alvo = self.temp_alvo();
-        let k = 1.0 - (-dt / 60.0).exp();
-        self.temp += (alvo - self.temp) * k;
+    fn fisica(&mut self, anos: f64) {
+        let alvo = self.temp_alvo() as f64;
+        let k = 1.0 - (-anos / self.tau_t).exp();
+        let t = self.temp as f64;
+        self.temp = (t + (alvo - t) * k) as f32;
         if self.temp < 100.0 {
-            let amax = (0.15 + 0.7 * self.p.chuva).min(0.95);
-            let rate = 0.02 * self.p.chuva + 0.002;
-            self.agua += (amax - self.agua) * (1.0 - (-rate * dt * 3.0).exp());
+            let amax = ((0.15 + 0.7 * self.p.chuva).min(0.95)) as f64;
+            let tau_w = 150.0e6 / (0.4 + self.p.chuva as f64);
+            let kw = 1.0 - (-anos / tau_w).exp();
+            let a = self.agua as f64;
+            self.agua = (a + (amax - a) * kw) as f32;
         } else {
-            self.agua -= self.agua * (1.0 - (-0.2 * dt).exp());
+            let kw = 1.0 - (-anos / 20.0e6).exp();
+            let a = self.agua as f64;
+            self.agua = (a - a * kw) as f32;
         }
         self.agua = self.agua.clamp(0.0, 1.0);
 
@@ -583,10 +622,14 @@ impl Mundo {
         let est = (if self.p.lua > 0.5 { 1.0 } else { 0.8 })
             * (1.0 - ((self.p.inclinacao - 23.0) / 50.0).abs().min(1.0) * 0.3);
         self.habit = tf * wf * est;
+        if self.habit > 0.4 {
+            self.anos_hab += anos;
+        }
+    }
 
+    fn tick_bio(&mut self, dt: f32) {
         self.gerar_espontanea(dt);
         self.atualizar(dt);
-        self.atualizar_bucket();
     }
 
     fn atualizar_bucket(&mut self) {
@@ -617,7 +660,7 @@ impl Mundo {
     }
 
     fn gerar_espontanea(&mut self, dt: f32) {
-        if self.habit < 0.4 {
+        if self.habit < 0.4 || self.anos_hab < self.espera {
             return;
         }
         let media = self.habit * 0.8 * dt;
@@ -1055,6 +1098,7 @@ impl Mundo {
             v.push(e.rumo);
             v.extend_from_slice(&e.stats);
         }
+        v.push(self.anos_hab as f32);
         v
     }
 
@@ -1099,6 +1143,12 @@ impl Mundo {
             }
             m.ents.push(e);
         }
+        let fim = 12 + n * por;
+        if d.len() > fim {
+            m.anos_hab = d[fim] as f64;
+        } else {
+            m.anos_hab = m.espera;
+        }
         m.limite = self.limite;
         m.recontar();
         m.versao = self.versao.wrapping_add(1);
@@ -1108,9 +1158,9 @@ impl Mundo {
 
     pub fn status(&self) -> String {
         format!(
-            "Seed {} | Idade {:.0} anos\nTemp {:.0} C | Agua {:.0}% | Habitabilidade {:.0}%\nMol {}  Cel {}  Ani {}  Pla {}  Arv {}  Fun {}",
+            "Seed {} | Idade {}\nTemp {:.0} C | Agua {:.0}% | Habitabilidade {:.0}%\nMol {}  Cel {}  Ani {}  Pla {}  Arv {}  Fun {}",
             self.seed,
-            self.idade,
+            fmt_anos(self.idade),
             self.temp,
             self.agua * 100.0,
             self.habit * 100.0,
@@ -1132,7 +1182,10 @@ fn visual(e: &Entidade) -> (V3, f32, f32) {
     let g = (e.idade / 15.0).min(1.0) * 0.6 + 0.4;
     match e.tipo {
         T_MOLECULA => ([0.55, 0.95, 0.35], 0.9, 1.0),
-        T_CELULA => ([0.95, 0.55 + tint, 0.75], 1.3, 1.0),
+        T_CELULA => {
+            let f = st[S_FOTO].clamp(0.0, 1.0);
+            ([0.92 + 0.03 * f, 0.55 + 0.25 * f + tint, 0.28 + 0.05 * f], 1.3, 1.0)
+        }
         T_ANIMAL => {
             let c = match e.variante {
                 0 => [0.95, 0.78, 0.25],
@@ -1170,6 +1223,22 @@ mod testes {
     }
 
     #[test]
+    fn geologia_em_anos_reais() {
+        let mut m = Mundo::novo(11);
+        assert!(m.temp > 1000.0 && m.agua == 0.0);
+        for _ in 0..40 {
+            m.avancar(20.0e6);
+        }
+        assert!(m.temp < 100.0, "temp={}", m.temp);
+        for _ in 0..40 {
+            m.avancar(20.0e6);
+        }
+        assert!(m.agua > 0.1, "agua={}", m.agua);
+        assert!(m.idade > 1.5e9);
+        assert!(m.temp.is_finite() && m.agua <= 1.0);
+    }
+
+    #[test]
     fn simulacao_estavel() {
         let mut m = Mundo::novo(7);
         m.p.reflexao = 0.3;
@@ -1177,6 +1246,9 @@ mod testes {
         m.p.chuva = 0.6;
         m.p.lua = 1.0;
         m.p.inclinacao = 23.0;
+        m.temp = 20.0;
+        m.agua = 0.5;
+        m.anos_hab = m.espera;
         for _ in 0..600 {
             m.avancar(1.0);
         }

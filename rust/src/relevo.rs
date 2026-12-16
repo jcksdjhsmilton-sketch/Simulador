@@ -1,14 +1,19 @@
-//! Relevo com fundo do mar visível, água translúcida, resolução variável (LOD)
-//! e saias anti-fresta entre chunks de resoluções diferentes.
+//! Relevo independente do nível do mar: o terreno guarda altura e ruídos por vértice,
+//! e o shader decide praia, fundo do mar, gelo, vegetação e lava (tudo animado).
+//! Inclui resolução variável (LOD) e saias anti-fresta.
 
-use crate::sim::{chunk_dir, value_noise, Mundo, AMP, CAP, G, RAIO, V3};
+use crate::sim::{chunk_dir, fbm, value_noise, Mundo, AMP, CAP, G, RAIO, V3};
 
 #[derive(Default)]
 pub struct Agua {
+    /// água: vértices na esfera de raio RAIO (o shader sobe até o nível do mar)
     pub v: Vec<V3>,
     pub n: Vec<V3>,
-    pub c: Vec<V3>,
     pub i: Vec<i32>,
+    /// uv da água: x = altura do leito
+    pub wuv: Vec<[f32; 2]>,
+    /// uv do terreno: x = altura, y = mancha de vegetação
+    pub tuv: Vec<[f32; 2]>,
 }
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -35,14 +40,6 @@ fn norm(a: V3) -> V3 {
         [a[0] / l, a[1] / l, a[2] / l]
     }
 }
-fn lerp3(a: V3, b: V3, t: f32) -> V3 {
-    let t = t.clamp(0.0, 1.0);
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
-}
 
 fn tri(p: &[V3], out: &mut Vec<i32>, a: i32, b: i32, c: i32) {
     let pa = p[a as usize];
@@ -57,31 +54,23 @@ fn tri(p: &[V3], out: &mut Vec<i32>, a: i32, b: i32, c: i32) {
     }
 }
 
-/// cor do leito do mar (a água translúcida fica por cima)
-fn cor_fundo(m: &Mundo, h: f32, s: f32, d: V3) -> V3 {
-    let prof = ((s - h) * 1.2).clamp(0.0, 1.0);
-    let var = value_noise(m.nseed ^ 0xA5A5, [d[0] * 70.0, d[1] * 70.0, d[2] * 70.0]) * 0.05;
-    let c = lerp3([0.80, 0.74, 0.52], [0.14, 0.19, 0.24], prof);
-    [
-        (c[0] + var).clamp(0.0, 1.0),
-        (c[1] + var).clamp(0.0, 1.0),
-        (c[2] + var).clamp(0.0, 1.0),
-    ]
-}
-
 /// raio do mundo na direção d (terra ou superfície da água)
 pub fn raio_em(m: &Mundo, d: V3) -> f32 {
     let d = norm(d);
     RAIO + m.altura(d).max(m.nivel_mar()) * AMP
 }
 
-/// Gera o chunk com n x n vértices. Terreno completo (inclui o leito do mar)
-/// em m.cv/cn/cc/ci e a superfície da água em ag.
-/// Cor da água: r = (profundidade + 0.5) / 2, g = 1 se gelo.
+/// altura normalizada do terreno (-1..1) na direção d
+pub fn altura_em(m: &Mundo, d: V3) -> f32 {
+    m.altura(norm(d))
+}
+
+/// Gera o chunk com n x n vértices. Terreno em m.cv/cn/cc/ci + ag.tuv:
+///   cc = [ruído de cor, ruído de lava, 0], tuv = [altura, mancha de vegetação].
+/// A água fica em ag (v/n/i/wuv).
 pub fn gerar_chunk_n(m: &mut Mundo, ag: &mut Agua, face: i32, cx: i32, cy: i32, n: usize) {
     let n = n.clamp(5, 65);
     let b = n + 2;
-    let s = m.nivel_mar();
     let gf = G as f32;
     let nm1 = (n - 1) as f32;
     let mut pos = vec![[0f32; 3]; b * b];
@@ -104,9 +93,10 @@ pub fn gerar_chunk_n(m: &mut Mundo, ag: &mut Agua, face: i32, cx: i32, cy: i32, 
     m.ci.clear();
     ag.v.clear();
     ag.n.clear();
-    ag.c.clear();
     ag.i.clear();
-    let quente = m.temp > 150.0;
+    ag.wuv.clear();
+    ag.tuv.clear();
+    let ns = m.nseed;
     let mut hmin = f32::MAX;
     for j in 1..=n {
         for i in 1..=n {
@@ -119,15 +109,16 @@ pub fn gerar_chunk_n(m: &mut Mundo, ag: &mut Agua, face: i32, cx: i32, cy: i32, 
             }
             let h = hs[k];
             let d = dirs[k];
-            let lt = m.temp_local(m.temp, d[1]);
-            let c = if !quente && h < s && lt >= -2.0 {
-                cor_fundo(m, h, s, d)
-            } else {
-                m.cor(h, s, d)
-            };
+            let patch = (fbm(ns ^ 0x31, [d[0] * 9.0, d[1] * 9.0, d[2] * 9.0], 3) * 1.5 + 0.75)
+                .clamp(0.0, 1.0);
+            let var = (value_noise(ns ^ 0xA5A5, [d[0] * 70.0, d[1] * 70.0, d[2] * 70.0]) * 0.5 + 0.5)
+                .clamp(0.0, 1.0);
+            let lava = (fbm(ns ^ 0x77, [d[0] * 7.0, d[1] * 7.0, d[2] * 7.0], 3) * 1.6 + 0.5)
+                .clamp(0.0, 1.0);
             m.cv.push(pos[k]);
             m.cn.push(nr);
-            m.cc.push(c);
+            m.cc.push([var, lava, 0.0]);
+            ag.tuv.push([h, patch]);
             if h < hmin {
                 hmin = h;
             }
@@ -163,10 +154,12 @@ pub fn gerar_chunk_n(m: &mut Mundo, ag: &mut Agua, face: i32, cx: i32, cy: i32, 
         let p = m.cv[q];
         let nn = m.cn[q];
         let cc = m.cc[q];
+        let uv = ag.tuv[q];
         let dn = norm(p);
         m.cv.push(sub(p, mul(dn, 1.0)));
         m.cn.push(nn);
         m.cc.push(cc);
+        ag.tuv.push(uv);
     }
     let cnt = per.len();
     for k in 0..cnt {
@@ -179,18 +172,15 @@ pub fn gerar_chunk_n(m: &mut Mundo, ag: &mut Agua, face: i32, cx: i32, cy: i32, 
         tri(&m.cv, &mut m.ci, bb, dd, c);
     }
 
-    // superfície da água (só se este chunk tem mar)
-    if !quente && hmin < s + 0.15 {
-        let wr = RAIO + s * AMP;
+    // malha de água (o shader define o nível do mar, então pode subir e descer animado)
+    if hmin < 0.95 {
         for j in 1..=n {
             for i in 1..=n {
                 let k = j * b + i;
                 let d = dirs[k];
-                let depth = s - hs[k];
-                let gelo = if m.temp_local(m.temp, d[1]) < -2.0 { 1.0 } else { 0.0 };
-                ag.v.push(mul(d, wr));
+                ag.v.push(mul(d, RAIO));
                 ag.n.push(d);
-                ag.c.push([((depth + 0.5) / 2.0).clamp(0.0, 1.0), gelo, 0.0]);
+                ag.wuv.push([hs[k], 0.0]);
             }
         }
         for j in 0..(n - 1) {
@@ -253,12 +243,12 @@ mod testes {
     #[test]
     fn chunk_fino_com_saia_e_agua() {
         let mut m = Mundo::novo(3);
-        m.temp = 15.0;
-        m.agua = 0.9;
         let mut ag = Agua::default();
         gerar_chunk_n(&mut m, &mut ag, 2, 3, 4, 33);
         assert_eq!(m.cv.len(), 33 * 33 + 4 * 33 - 4);
         assert_eq!(m.ci.len(), (32 * 32 + 4 * 33 - 4) * 6);
+        assert_eq!(ag.tuv.len(), m.cv.len());
+        assert_eq!(m.cc.len(), m.cv.len());
         assert!(m.cv.iter().all(|p| p.iter().all(|x| x.is_finite())));
         let mut achou = false;
         for f in 0..6 {
@@ -268,7 +258,7 @@ mod testes {
                     if !ag.v.is_empty() {
                         achou = true;
                         assert_eq!(ag.v.len(), 17 * 17);
-                        assert_eq!(ag.c.len(), 17 * 17);
+                        assert_eq!(ag.wuv.len(), 17 * 17);
                         assert!(!ag.i.is_empty() && ag.i.len() % 3 == 0);
                     }
                 }
@@ -288,6 +278,8 @@ mod testes {
         }
         let r = raio_em(&m, d);
         assert!(r >= RAIO - AMP - 0.01 && r <= RAIO + AMP + 0.01);
+        let h = altura_em(&m, d);
+        assert!((-1.0..=1.0).contains(&h));
         let tinha = m.ents.len();
         let rem = remover(&mut m, d, 5.0);
         assert_eq!(m.ents.len() + rem as usize, tinha);
