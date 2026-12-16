@@ -6,6 +6,8 @@ const SAVE := "user://save.dat"
 const TECLAS := "user://teclas.cfg"
 const NOMES := ["Olhar", "Molécula", "Célula", "Animal", "Planta", "Árvore", "Fungo", "Alien"]
 const VELS := [1, 2, 5, 10, 25, 50, 100, 250, 500]
+# escala de tempo: [nome, anos reais que passam por segundo em 1x]
+const UNIDS := [["dia/s", 0.00273785], ["ano/s", 1.0], ["mil anos/s", 1000.0], ["mi anos/s", 1000000.0]]
 const RES_BASE := 17
 const RES_FINA := 33
 # ação, nome, eventos padrão [tipo, código]  (m = mouse, k = tecla)
@@ -16,13 +18,14 @@ const ACOES := [
 	["inclinar", "Inclinar a câmera (arrastar)", [["m", 3]]],
 	["zoom_in", "Aproximar", [["m", 4], ["k", KEY_E]]],
 	["zoom_out", "Afastar", [["m", 5], ["k", KEY_Q]]],
-	["cima", "Mover para cima", [["k", KEY_W]]],
-	["baixo", "Mover para baixo", [["k", KEY_S]]],
-	["esquerda", "Mover para a esquerda", [["k", KEY_A]]],
-	["direita", "Mover para a direita", [["k", KEY_D]]],
+	["cima", "Mover para cima", [["k", KEY_W], ["k", KEY_UP]]],
+	["baixo", "Mover para baixo", [["k", KEY_S], ["k", KEY_DOWN]]],
+	["esquerda", "Mover para a esquerda", [["k", KEY_A], ["k", KEY_LEFT]]],
+	["direita", "Mover para a direita", [["k", KEY_D], ["k", KEY_RIGHT]]],
 	["pausa", "Pausar / continuar", [["k", KEY_SPACE]]],
 	["vel_mais", "Mais rápido", [["k", KEY_BRACKETRIGHT]]],
 	["vel_menos", "Mais lento", [["k", KEY_BRACKETLEFT]]],
+	["tempo_un", "Trocar escala de tempo", [["k", KEY_T]]],
 	["ferr_ant", "Ferramenta anterior", [["k", KEY_Z]]],
 	["ferr_prox", "Próxima ferramenta", [["k", KEY_X]]],
 	["painel", "Painel do planeta", [["k", KEY_P]]],
@@ -39,6 +42,8 @@ var chunks := {}
 var centros := []
 var terra: ShaderMaterial
 var mat_agua: ShaderMaterial
+var mat_nuvem: ShaderMaterial
+var nuvens: MeshInstance3D
 var lua: MeshInstance3D
 var status: Label
 var aviso := ""
@@ -51,18 +56,24 @@ var esperando := ""
 var girar_esq := true
 var seed_edit: LineEdit
 var op_ferr: OptionButton
+var op_un: OptionButton
 var sliders := []
 var lua_btn: CheckButton
+var setas := {"cima": false, "baixo": false, "esquerda": false, "direita": false}
+var pal_mol := [Color(1.0, 0.6, 0.65), Color(0.95, 0.8, 0.3), Color(0.55, 0.65, 0.8), Color(1.0, 1.0, 1.0), Color(0.7, 0.82, 0.4)]
 var ativo := false
+var tinha_vida := false
 var seed_atual := 0
 var vel := 1.0
 var vel_ant := 1.0
+var unid := 3
 var ferramenta := 0
 var yaw := 0.0
 var pitch := 0.3
 var alt := 180.0
 var gr := 100.0
 var inc := 0.85
+var micro := 0.0
 var arrasto := 0.0
 var t_sim := 0.0
 var t_ui := 0.0
@@ -85,8 +96,9 @@ func smoke() -> void:
 	comecar(42)
 	sim.set_param(2, 4000.0)
 	sim.set_param(3, 0.3)
-	for i in 700:
-		sim.avancar(1.0)
+	for i in 40:
+		sim.avancar(5.0e7)
+	var agua: float = sim.get_estado(2)
 	for i in 200:
 		sim.semear(Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5).normalized(), 1 + i % 6)
 	sim.avancar(2.0)
@@ -104,8 +116,8 @@ func smoke() -> void:
 			com_agua += 1
 	var rr: float = sim.raio_em(Vector3(0, 1, 0))
 	var rem: int = sim.remover(Vector3(0, 1, 0), 5.0)
-	print("chunks %d fino %s agua %d raio %.2f removidos %d" % [chunks.size(), str(fino), com_agua, rr, rem])
-	var ok := chunks.size() > 0 and int(sim.num_entidades()) >= 0 and fino and rr > 90.0
+	print("chunks %d fino %s agua_chunks %d agua %.2f raio %.2f removidos %d" % [chunks.size(), str(fino), com_agua, agua, rr, rem])
+	var ok := chunks.size() > 0 and int(sim.num_entidades()) >= 0 and fino and rr > 90.0 and agua > 0.05
 	print("SMOKE OK" if ok else "SMOKE FALHOU")
 	ativo = false
 	get_tree().quit(0 if ok else 1)
@@ -122,7 +134,7 @@ func evento(tipo: String, cod: int) -> InputEvent:
 
 func iniciar_teclas(usar_cfg: bool) -> void:
 	var cf := ConfigFile.new()
-	var tem := usar_cfg and cf.load(TECLAS) == OK
+	var tem := usar_cfg and cf.load(TECLAS) == OK and int(cf.get_value("opcoes", "versao", 1)) >= 2
 	for a in ACOES:
 		var nome: String = a[0]
 		if not InputMap.has_action(nome):
@@ -149,6 +161,7 @@ func gravar_teclas() -> void:
 				l.append(["k", int(ev.physical_keycode)])
 		cf.set_value("teclas", nome, l)
 	cf.set_value("opcoes", "girar_esq", girar_esq)
+	cf.set_value("opcoes", "versao", 2)
 	cf.save(TECLAS)
 
 func nome_ev(ev: InputEvent) -> String:
@@ -218,11 +231,11 @@ func _input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 # ---------- cena ----------
-func ruido(tipo: int, freq: float) -> NoiseTexture2D:
+func ruido(tipo: int, freq: float, ret: int = FastNoiseLite.RETURN_DISTANCE2_SUB) -> NoiseTexture2D:
 	var n := FastNoiseLite.new()
 	n.noise_type = tipo
 	n.frequency = freq
-	n.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+	n.cellular_return_type = ret
 	var t := NoiseTexture2D.new()
 	t.width = 256
 	t.height = 256
@@ -237,6 +250,11 @@ func material(codigo: String) -> ShaderMaterial:
 	m.shader = s
 	return m
 
+func material_arq(caminho: String) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load(caminho) as Shader
+	return m
+
 func criar_cena() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -249,79 +267,34 @@ func criar_cena() -> void:
 	cam.far = 3000.0
 	add_child(cam)
 
-	terra = material("""shader_type spatial;
-render_mode unshaded, cull_disabled;
-uniform sampler2D manchas : filter_linear_mipmap, repeat_enable;
-uniform sampler2D rachas : filter_linear_mipmap, repeat_enable;
-uniform float atm = 1.0;
-uniform float mar = 100.0;
-varying vec3 p;
-varying vec3 nm;
-void vertex() { p = VERTEX; nm = NORMAL; }
-void fragment() {
-	vec2 uv = p.xy + p.z * vec2(0.71, 0.53);
-	vec3 c = COLOR.rgb;
-	float perto = 1.0 - smoothstep(8.0, 70.0, length(VERTEX));
-	bool fundo = length(p) < mar - 0.03;
-	c *= 0.9 + 0.18 * smoothstep(0.48, 0.52, texture(manchas, uv * 0.03).r);
-	c *= 1.0 + perto * (texture(manchas, uv * 0.45).r - 0.5) * 0.4;
-	if (fundo) {
-		float k = texture(rachas, uv * 0.3 + vec2(TIME * 0.01, -TIME * 0.008)).r;
-		c += (1.0 - smoothstep(0.0, 0.12, k)) * 0.07;
-	} else if (c.r > c.g) {
-		c *= mix(0.7, 1.0, smoothstep(0.02, 0.1, texture(rachas, uv * 0.05).r));
-		float fino = smoothstep(0.02, 0.1, texture(rachas, uv * 0.22).r);
-		c *= mix(1.0, mix(0.8, 1.0, fino), perto);
-	}
-	float luz = 0.7 + 0.35 * max(dot(normalize(nm), normalize(vec3(0.6, 0.5, 0.6))), 0.0);
-	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	c = c * luz + vec3(0.25, 0.5, 0.9) * rim * atm;
-	ALBEDO = pow(c, vec3(2.2));
-}""")
+	terra = material_arq("res://terra.gdshader")
 	terra.set_shader_parameter("manchas", ruido(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.02))
 	terra.set_shader_parameter("rachas", ruido(FastNoiseLite.TYPE_CELLULAR, 0.04))
 
-	mat_agua = material("""shader_type spatial;
-render_mode unshaded, cull_disabled;
-uniform sampler2D ondas : filter_linear_mipmap, repeat_enable;
-uniform sampler2D fino : filter_linear_mipmap, repeat_enable;
-uniform float atm = 1.0;
-varying vec3 p;
-varying vec3 nm;
-void vertex() { p = VERTEX; nm = NORMAL; }
-void fragment() {
-	float prof = COLOR.r * 2.0 - 0.5;
-	float gelo = COLOR.g;
-	vec2 uv = p.xy + p.z * vec2(0.71, 0.53);
-	float a = texture(ondas, uv * 0.06 + vec2(TIME * 0.02, TIME * 0.013)).r;
-	float b = texture(fino, uv * 0.22 - vec2(TIME * 0.017, -TIME * 0.025)).r;
-	float h = a * 0.6 + b * 0.4;
-	float t = smoothstep(0.0, 0.7, prof);
-	vec3 c = mix(vec3(0.42, 0.80, 0.74), vec3(0.07, 0.30, 0.56), t);
-	c += (1.0 - smoothstep(0.0, 0.035, abs(h - 0.5))) * 0.12;
-	float lim = 0.10 + 0.04 * sin(TIME * 1.3 + uv.x * 0.6);
-	float esp = 1.0 - smoothstep(0.0, lim, prof + (b - 0.5) * 0.06);
-	c = mix(c, vec3(1.0), esp * 0.8);
-	float luz = 0.8 + 0.3 * max(dot(normalize(nm), normalize(vec3(0.6, 0.5, 0.6))), 0.0);
-	c *= luz;
-	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	c += vec3(0.25, 0.5, 0.9) * rim * atm;
-	float alfa = max(mix(0.22, 0.74, t), esp * 0.9);
-	if (gelo > 0.5) {
-		c = vec3(0.88, 0.94, 1.0) * (0.93 + 0.12 * h);
-		alfa = 1.0;
-	}
-	ALBEDO = pow(c, vec3(2.2));
-	ALPHA = alfa;
-}""")
+	mat_agua = material_arq("res://agua.gdshader")
 	mat_agua.set_shader_parameter("ondas", ruido(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.03))
 	mat_agua.set_shader_parameter("fino", ruido(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.08))
+	mat_agua.set_shader_parameter("pontos", ruido(FastNoiseLite.TYPE_CELLULAR, 0.04, FastNoiseLite.RETURN_DISTANCE))
+
+	mat_nuvem = material_arq("res://nuvem.gdshader")
+	mat_nuvem.set_shader_parameter("ruido", ruido(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.025))
+	var esf := SphereMesh.new()
+	esf.radius = 106.5
+	esf.height = 213.0
+	esf.radial_segments = 64
+	esf.rings = 32
+	nuvens = MeshInstance3D.new()
+	nuvens.mesh = esf
+	nuvens.material_override = mat_nuvem
+	nuvens.visible = false
+	add_child(nuvens)
 
 	var bicho := material("""shader_type spatial;
 render_mode unshaded, cull_disabled;
 void fragment() {
 	float luz = 0.6 + 0.45 * max(dot(NORMAL, normalize(vec3(0.4, 0.6, 0.7))), 0.0);
-	ALBEDO = pow(COLOR.rgb * luz, vec3(2.2));
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.5);
+	ALBEDO = pow(COLOR.rgb * luz + vec3(0.12) * rim, vec3(2.2));
 }""")
 	for forma in formas():
 		var mm := MultiMesh.new()
@@ -420,6 +393,23 @@ func botao(pai: Node, texto: String, acao: Callable) -> Button:
 	pai.add_child(b)
 	return b
 
+# seta na tela: enquanto está apertada, move a câmera (serve para toque e mouse)
+func seta(pai: Node, texto: String, acao: String) -> Button:
+	var b := Button.new()
+	b.text = texto
+	b.custom_minimum_size = Vector2(56, 48)
+	b.focus_mode = Control.FOCUS_NONE
+	b.button_down.connect(func(): setas[acao] = true)
+	b.button_up.connect(func(): setas[acao] = false)
+	pai.add_child(b)
+	return b
+
+func vazio() -> Control:
+	var c := Control.new()
+	c.custom_minimum_size = Vector2(56, 48)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
 func criar_ui() -> void:
 	var ui := CanvasLayer.new()
 	add_child(ui)
@@ -451,8 +441,14 @@ func criar_ui() -> void:
 	status.position = Vector2(12, 8)
 	hud.add_child(status)
 
+	# barras de baixo: linha 1 = tempo, linha 2 = ferramentas
+	var baixo := VBoxContainer.new()
+	baixo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(baixo)
 	var barra := HBoxContainer.new()
-	hud.add_child(barra)
+	baixo.add_child(barra)
+	var barra2 := HBoxContainer.new()
+	baixo.add_child(barra2)
 	botao(barra, "Pausa", func(): vel = 0.0)
 	for x in [1, 2, 5]:
 		botao(barra, "%dx" % x, func(): vel = float(x))
@@ -463,20 +459,44 @@ func criar_ui() -> void:
 	custom.suffix = "x"
 	barra.add_child(custom)
 	botao(barra, "Usar", func(): vel = custom.value)
+	op_un = OptionButton.new()
+	op_un.focus_mode = Control.FOCUS_NONE
+	for u in UNIDS:
+		op_un.add_item(u[0])
+	op_un.select(unid)
+	op_un.item_selected.connect(func(i): unid = i)
+	barra.add_child(op_un)
 	op_ferr = OptionButton.new()
 	op_ferr.focus_mode = Control.FOCUS_NONE
 	for nome in NOMES:
 		op_ferr.add_item(nome)
 	op_ferr.item_selected.connect(func(i): ferramenta = i)
-	barra.add_child(op_ferr)
-	botao(barra, "Planeta", func(): painel.visible = not painel.visible)
-	botao(barra, "+", func(): zoom(0.8))
-	botao(barra, "-", func(): zoom(1.25))
-	botao(barra, "Teclas", abrir_mapa)
-	botao(barra, "Salvar", salvar)
-	botao(barra, "Menu", voltar)
-	barra.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 8)
-	barra.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	barra2.add_child(op_ferr)
+	botao(barra2, "Planeta", func(): painel.visible = not painel.visible)
+	botao(barra2, "+", func(): zoom(0.8))
+	botao(barra2, "-", func(): zoom(1.25))
+	botao(barra2, "Teclas", abrir_mapa)
+	botao(barra2, "Salvar", salvar)
+	botao(barra2, "Menu", voltar)
+	baixo.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 8)
+	baixo.grow_vertical = Control.GROW_DIRECTION_BEGIN
+
+	# setas na tela (canto inferior esquerdo, acima das barras)
+	var dpad := GridContainer.new()
+	dpad.columns = 3
+	dpad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dpad.custom_minimum_size = Vector2(176, 100)
+	hud.add_child(dpad)
+	dpad.add_child(vazio())
+	seta(dpad, "^", "cima")
+	dpad.add_child(vazio())
+	seta(dpad, "<", "esquerda")
+	seta(dpad, "v", "baixo")
+	seta(dpad, ">", "direita")
+	dpad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 8)
+	dpad.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	dpad.offset_top -= 100.0
+	dpad.offset_bottom -= 100.0
 
 	painel = PanelContainer.new()
 	hud.add_child(painel)
@@ -569,7 +589,13 @@ func entrar() -> void:
 	for p in sliders:
 		p[1].set_value_no_signal(sim.get_param(p[0]))
 	lua_btn.set_pressed_no_signal(sim.get_param(1) > 0.5)
-	vel = 1.0
+	# planeta sem vida: começa acelerado (milhões de anos/s); com vida: 1 ano/s
+	var vida := int(sim.num_entidades()) > 0
+	unid = 1 if vida else 3
+	vel = 1.0 if vida else 5.0
+	op_un.select(unid)
+	tinha_vida = vida
+	micro = 0.0
 	alt = 180.0
 	gr = R
 	ativo = true
@@ -595,6 +621,8 @@ func carregar() -> void:
 
 func voltar() -> void:
 	salvar()
+	for k in setas:
+		setas[k] = false
 	ativo = false
 	alt = 180.0
 	hud.visible = false
@@ -624,6 +652,10 @@ func mudar_vel(s: int) -> void:
 			i = k
 	i = clampi(i + s, 0, VELS.size() - 1)
 	vel = float(VELS[i])
+
+func trocar_un(s: int) -> void:
+	unid = posmod(unid + s, UNIDS.size())
+	op_un.select(unid)
 
 func trocar_ferr(s: int) -> void:
 	ferramenta = posmod(ferramenta + s, NOMES.size())
@@ -670,6 +702,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			mudar_vel(1)
 		elif e.is_action_pressed("vel_menos"):
 			mudar_vel(-1)
+		elif e.is_action_pressed("tempo_un"):
+			trocar_un(1)
 		elif e.is_action_pressed("ferr_prox"):
 			trocar_ferr(1)
 		elif e.is_action_pressed("ferr_ant"):
@@ -680,17 +714,18 @@ func _unhandled_input(e: InputEvent) -> void:
 			salvar()
 
 func movimento(delta: float) -> void:
-	if mapa.visible or get_viewport().gui_get_focus_owner() != null:
+	if mapa.visible:
 		return
+	var foco := get_viewport().gui_get_focus_owner() != null
 	var v := clampf(alt * 0.9, 2.5, 70.0) / gr * delta
 	var cq := maxf(cos(pitch), 0.15)
-	if Input.is_action_pressed("cima"):
+	if setas["cima"] or (not foco and Input.is_action_pressed("cima")):
 		pitch = clampf(pitch + v, -1.45, 1.45)
-	if Input.is_action_pressed("baixo"):
+	if setas["baixo"] or (not foco and Input.is_action_pressed("baixo")):
 		pitch = clampf(pitch - v, -1.45, 1.45)
-	if Input.is_action_pressed("esquerda"):
+	if setas["esquerda"] or (not foco and Input.is_action_pressed("esquerda")):
 		yaw -= v / cq
-	if Input.is_action_pressed("direita"):
+	if setas["direita"] or (not foco and Input.is_action_pressed("direita")):
 		yaw += v / cq
 
 # ponto do chão sob o cursor (acompanha o relevo, não só uma esfera)
@@ -757,12 +792,15 @@ func atualizar_chunks() -> void:
 	for j in mini(quer.size(), 6):
 		criar_chunk(quer[j][1], ver, quer[j][2])
 
-func malha_de(v: PackedVector3Array, n: PackedVector3Array, c: PackedColorArray, idx: PackedInt32Array) -> ArrayMesh:
+# uvs: no terreno = [altura, mancha de vegetação]; na água x = altura do leito
+func malha_de(v: PackedVector3Array, n: PackedVector3Array, c: PackedColorArray, uv: PackedVector2Array, idx: PackedInt32Array) -> ArrayMesh:
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
 	a[Mesh.ARRAY_VERTEX] = v
 	a[Mesh.ARRAY_NORMAL] = n
-	a[Mesh.ARRAY_COLOR] = c
+	if c.size() > 0:
+		a[Mesh.ARRAY_COLOR] = c
+	a[Mesh.ARRAY_TEX_UV] = uv
 	a[Mesh.ARRAY_INDEX] = idx
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
@@ -770,10 +808,10 @@ func malha_de(v: PackedVector3Array, n: PackedVector3Array, c: PackedColorArray,
 
 func criar_chunk(i: int, ver: int, res: int) -> void:
 	sim.gerar_chunk_n(i / 64, i % 8, (i / 8) % 8, res)
-	var m := malha_de(sim.chunk_verts(), sim.chunk_normais(), sim.chunk_cores(), sim.chunk_indices())
+	var m := malha_de(sim.chunk_verts(), sim.chunk_normais(), sim.chunk_cores(), sim.chunk_uvs(), sim.chunk_indices())
 	var wm: ArrayMesh = null
 	if sim.tem_agua():
-		wm = malha_de(sim.agua_verts(), sim.agua_normais(), sim.agua_cores(), sim.agua_indices())
+		wm = malha_de(sim.agua_verts(), sim.agua_normais(), PackedColorArray(), sim.agua_uvs(), sim.agua_indices())
 	if not chunks.has(i):
 		var no := MeshInstance3D.new()
 		no.material_override = terra
@@ -787,6 +825,7 @@ func criar_chunk(i: int, ver: int, res: int) -> void:
 		if c.w == null:
 			var nw := MeshInstance3D.new()
 			nw.material_override = mat_agua
+			nw.extra_cull_margin = 8.0
 			add_child(nw)
 			c.w = nw
 		c.w.mesh = wm
@@ -808,6 +847,15 @@ func desenhar() -> void:
 		var b := PackedFloat32Array()
 		for k in grupos[t]:
 			b.append_array(buf.slice(k * 16, k * 16 + 16))
+		if t == 0:
+			# moléculas coloridas (estáveis por indivíduo)
+			for i in grupos[0].size():
+				var kk: int = grupos[0][i]
+				var oo := 12 + kk * POR + 9
+				var col: Color = pal_mol[int(fposmod(d[oo] * 97.0 + d[oo + 1] * 31.0, 5.0))]
+				b[i * 16 + 12] = col.r
+				b[i * 16 + 13] = col.g
+				b[i * 16 + 14] = col.b
 		if t == 2:
 			for o in range(12, b.size(), 16):
 				if b[o + 2] < 0.5:
@@ -838,31 +886,57 @@ func _process(delta: float) -> void:
 			pos = pos.normalized() * rc
 	cam.position = pos
 	cam.look_at(d * gr, norte)
+
+	# nível do mar e ambiente microscópico (zoom perto da água)
+	var nivel := -1.0
+	var alvo_micro := 0.0
+	if ativo:
+		nivel = (float(sim.nivel_mar_raio()) - R) / 5.0
+		if float(sim.altura_em(d)) < nivel:
+			alvo_micro = 1.0 - smoothstep(6.0, 24.0, alt)
+	micro = lerpf(micro, alvo_micro, clampf(delta * 3.0, 0.0, 1.0))
+
 	var haze := 1.0 - clampf((alt - 15.0) / 70.0, 0.0, 1.0)
 	if not ativo:
 		haze = 0.0
-	env.background_color = Color(0.04, 0.035, 0.09).lerp(Color(0.5, 0.68, 0.78), haze)
+	env.background_color = Color(0.04, 0.035, 0.09).lerp(Color(0.5, 0.68, 0.78), haze).lerp(Color(0.3, 0.58, 0.62), micro)
 	estrelas.visible = haze < 0.5
 	t_lua += delta * 0.1
 	lua.position = Vector3(cos(t_lua), 0.2, sin(t_lua)) * 420.0
 	lua.visible = ativo and sim.get_param(1) > 0.5
 	if not ativo:
 		return
+
 	var atm := clampf((alt - 40.0) / 150.0, 0.0, 1.0)
-	terra.set_shader_parameter("atm", atm)
-	terra.set_shader_parameter("mar", float(sim.nivel_mar_raio()))
-	mat_agua.set_shader_parameter("atm", atm)
+	var tp: float = sim.get_estado(1)
+	var ag: float = sim.get_estado(2)
+	var vg: float = sim.get_estado(4)
+	for m in [terra, mat_agua]:
+		m.set_shader_parameter("atm", atm)
+		m.set_shader_parameter("nivel", nivel)
+		m.set_shader_parameter("temp", tp)
+		m.set_shader_parameter("micro", micro)
+	terra.set_shader_parameter("veg", vg)
+	var cob := clampf(0.25 + float(sim.get_param(4)) * 0.5, 0.0, 0.9) * clampf(ag * 5.0, 0.0, 1.0) * (1.0 - smoothstep(100.0, 160.0, tp))
+	mat_nuvem.set_shader_parameter("cobertura", cob)
+	mat_nuvem.set_shader_parameter("brilho", float(sim.get_param(3)))
+	mat_nuvem.set_shader_parameter("fade", smoothstep(30.0, 110.0, alt))
+	nuvens.visible = cob > 0.01 and alt > 30.0
 	atualizar_chunks()
 	t_sim += delta
 	if t_sim >= 0.1:
 		if vel > 0.0:
-			sim.avancar(minf(t_sim, 0.2) * vel)
+			sim.avancar(minf(t_sim, 0.2) * vel * float(UNIDS[unid][1]))
 		t_sim = 0.0
 		desenhar()
 	t_ui += delta
 	if t_ui >= 0.25:
 		t_ui = 0.0
-		status.text = "%s\nVelocidade %dx | FPS %d | Altura %.1f\n%s" % [sim.status(), int(vel), Engine.get_frames_per_second(), alt, aviso]
+		var vida := int(sim.num_entidades()) > 0
+		if vida and not tinha_vida:
+			aviso = "A vida surgiu!"
+		tinha_vida = vida
+		status.text = "%s\nTempo %dx %s | FPS %d | Altura %.1f\n%s" % [sim.status(), int(vel), UNIDS[unid][0], Engine.get_frames_per_second(), alt, aviso]
 	t_save += delta
 	if t_save > 60.0:
 		t_save = 0.0
