@@ -1,1 +1,1 @@
-jogo: rodando | commit a2a47ed | 02:14:48
+jogo: success | commit a2a47ed | 02:15:55
