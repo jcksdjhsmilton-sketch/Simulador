@@ -1,1 +1,22 @@
-rust: rodando | commit 659ee37 | 02:12:44
+rust: failure | commit 659ee37 | 02:13:21
+---
+[1m[92m   Compiling[0m godot-ffi v0.3.5
+[1m[92m   Compiling[0m godot-core v0.3.5
+[1m[91merror[0m[1m: lifetime may not live long enough[0m
+   [1m[94m--> [0m/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/godot-core-0.3.5/src/private.rs:346:36
+    [1m[94m|[0m
+[1m[94m343[0m [1m[94m|[0m     unsafe fn push_function(&mut self, function: &dyn Fn() -> String) {
+    [1m[94m|[0m                                                  [1m[94m-[0m [1m[94mlet's call the lifetime of this reference `'1`[0m
+[1m[94m...[0m
+[1m[94m346[0m [1m[94m|[0m         let function = function as *const (dyn Fn() -> String + 'static);
+    [1m[94m|[0m                                    [1m[91m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[91mtype annotation requires that `'1` must outlive `'static`[0m
+    [1m[94m|[0m
+[1m[92mnote[0m: raw pointer casts of trait objects cannot extend lifetimes
+   [1m[94m--> [0m/home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/godot-core-0.3.5/src/private.rs:346:24
+    [1m[94m|[0m
+[1m[94m346[0m [1m[94m|[0m         let function = function as *const (dyn Fn() -> String + 'static);
+    [1m[94m|[0m                        [1m[92m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[94m= [0m[1mnote[0m: this was previously accepted by the compiler but was changed recently
+    [1m[94m= [0m[1mhelp[0m: see <https://github.com/rust-lang/rust/issues/141402> for more information
+
+[1m[91merror[0m: could not compile `godot-core` (lib) due to 1 previous error
