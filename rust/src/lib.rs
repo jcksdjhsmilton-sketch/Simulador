@@ -1,6 +1,9 @@
+#![allow(dead_code)]
 use godot::prelude::*;
 
+mod relevo;
 mod sim;
+use relevo::Agua;
 use sim::{Mundo, AMP, RAIO};
 
 struct SimExt;
@@ -17,6 +20,7 @@ fn v3(a: [f32; 3]) -> Vector3 {
 #[class(init)]
 struct SimMundo {
     m: Mundo,
+    ag: Agua,
 }
 
 #[godot_api]
@@ -72,6 +76,12 @@ impl SimMundo {
         RAIO + self.m.nivel_mar() * AMP
     }
 
+    /// raio do chão (ou da água) na direção dada: usado pela câmera e pelo clique
+    #[func]
+    fn raio_em(&self, dir: Vector3) -> f32 {
+        relevo::raio_em(&self.m, [dir.x, dir.y, dir.z])
+    }
+
     #[func]
     fn set_limite(&mut self, n: i32) {
         self.m.limite = (n.max(50) as usize).min(sim::CAP);
@@ -85,6 +95,12 @@ impl SimMundo {
     #[func]
     fn gerar_chunk(&mut self, face: i32, cx: i32, cy: i32) {
         self.m.gerar_chunk(face, cx, cy);
+    }
+
+    /// chunk com n x n vértices (LOD), com leito do mar, saia e água
+    #[func]
+    fn gerar_chunk_n(&mut self, face: i32, cx: i32, cy: i32, n: i32) {
+        relevo::gerar_chunk_n(&mut self.m, &mut self.ag, face, cx, cy, n.max(5) as usize);
     }
 
     #[func]
@@ -115,10 +131,49 @@ impl SimMundo {
         PackedInt32Array::from(self.m.ci.as_slice())
     }
 
+    #[func]
+    fn tem_agua(&self) -> bool {
+        !self.ag.v.is_empty()
+    }
+
+    #[func]
+    fn agua_verts(&self) -> PackedVector3Array {
+        let v: Vec<Vector3> = self.ag.v.iter().map(|p| v3(*p)).collect();
+        PackedVector3Array::from(v.as_slice())
+    }
+
+    #[func]
+    fn agua_normais(&self) -> PackedVector3Array {
+        let v: Vec<Vector3> = self.ag.n.iter().map(|p| v3(*p)).collect();
+        PackedVector3Array::from(v.as_slice())
+    }
+
+    #[func]
+    fn agua_cores(&self) -> PackedColorArray {
+        let v: Vec<Color> = self
+            .ag
+            .c
+            .iter()
+            .map(|c| Color::from_rgb(c[0], c[1], c[2]))
+            .collect();
+        PackedColorArray::from(v.as_slice())
+    }
+
+    #[func]
+    fn agua_indices(&self) -> PackedInt32Array {
+        PackedInt32Array::from(self.ag.i.as_slice())
+    }
+
     /// 0 ok, 1 limite de população, 2 local inválido para o tipo
     #[func]
     fn semear(&mut self, dir: Vector3, tipo: i32) -> i32 {
         self.m.semear([dir.x, dir.y, dir.z], tipo)
+    }
+
+    /// remove a vida num raio (unidades do mundo); devolve quantos
+    #[func]
+    fn remover(&mut self, dir: Vector3, raio: f32) -> i32 {
+        relevo::remover(&mut self.m, [dir.x, dir.y, dir.z], raio)
     }
 
     #[func]
@@ -129,7 +184,8 @@ impl SimMundo {
     /// Buffer pronto para MultiMesh.buffer (transform 3D + cor, 16 floats por instância)
     #[func]
     fn render_entidades(&self) -> PackedFloat32Array {
-        let (buf, _n) = self.m.render_buffer();
+        let (mut buf, _n) = self.m.render_buffer();
+        relevo::ajustar_submersos(&self.m, &mut buf);
         PackedFloat32Array::from(buf.as_slice())
     }
 
