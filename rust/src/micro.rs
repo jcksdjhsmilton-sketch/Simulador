@@ -15,6 +15,8 @@ const GW: usize = 30;
 const GH: usize = 19;
 const DPI: f32 = std::f32::consts::TAU;
 const MPI: f32 = std::f32::consts::PI;
+// cota do estoque da célula por cor (rosa, amarela, azul, branca, verde)
+const SHARE: [f32; NT] = [0.34, 0.30, 0.16, 0.06, 0.14];
 
 pub const G_VIDA: usize = 0;
 pub const G_FOLEGO: usize = 1;
@@ -185,7 +187,7 @@ impl Cel {
         30.0 * (0.7 + 0.3 * self.g[G_ESTOMAGO])
     }
     pub fn cap_inv(&self) -> f32 {
-        10.0 * self.g[G_ESTOMAGO] * self.m.max(0.6)
+        14.0 * self.g[G_ESTOMAGO] * self.m.max(0.6)
     }
     pub fn vida_max(&self) -> f32 {
         10.0 * self.g[G_VIDA]
@@ -313,7 +315,7 @@ fn genes_base(rng: &mut Rng) -> [f32; NG] {
     g[G_CURIO] = rng.r(0.5, 1.2);
     g[G_INTEL] = rng.r(0.5, 0.9);
     for k in 0..NT {
-        g[G_AFIN0 + k] = rng.r(0.3, 1.1);
+        g[G_AFIN0 + k] = rng.r(0.5, 1.1);
     }
     g[G_AFIN0 + 3] = rng.r(0.0, 0.2);
     limites(&mut g);
@@ -654,6 +656,11 @@ impl MicroMundo {
         pesos[0] = if c.m < limiar(&g) { 0.8 } else { 0.2 };
         pesos[2] = if c.inv[2] < 2.0 { 0.45 } else { 0.1 };
         pesos[4] = if g[G_FOTO] > 0.15 && c.inv[4] < 3.0 { 0.9 * g[G_FOTO].min(1.5) } else { 0.0 };
+        let cap_i = c.cap_inv();
+        for t in 0..NT {
+            // quem já está com o estoque cheio dessa cor não precisa mais dela
+            pesos[t] *= (1.0 - c.inv[t] / (cap_i * SHARE[t])).clamp(0.0, 1.0);
+        }
         let mut melhor = 0usize;
         let mut mp = -1.0f32;
         for t in 0..NT {
@@ -828,7 +835,7 @@ impl MicroMundo {
             }
         }
 
-        // ---- absorver moléculas (preferência pelo gene de afinidade de cada cor) ----
+        // ---- absorver moléculas (afinidade de cada cor + cota do estoque) ----
         let alcance = raio + 8.0;
         if c.total() < cap_inv && c.div == 0.0 {
             let (x0, x1, y0, y1) = faixa(c.x, c.y, alcance);
@@ -845,6 +852,9 @@ impl MicroMundo {
                             continue;
                         }
                         let t = mol.t as usize;
+                        if c.inv[t] >= cap_inv * SHARE[t] {
+                            continue;
+                        }
                         let p = (3.0 * g[G_AFIN0 + t] * dt).min(0.9);
                         if self.rng.f() < p {
                             mol.ativa = false;
@@ -1048,7 +1058,7 @@ impl MicroMundo {
         self.prox_id += 1;
         let ang = self.rng.f() * DPI;
         let mut c = Cel::nova(id, x.clamp(30.0, LARG - 30.0), y.clamp(30.0, ALT - 30.0), g, ang);
-        // o interior vem do que a água ao redor tinha
+        // o interior vem do que a água ao redor tinha (respeitando a cota de cada cor)
         let cap = c.cap_inv();
         for m in self.mol.iter_mut() {
             if !m.ativa {
@@ -1056,14 +1066,17 @@ impl MicroMundo {
             }
             let dx = m.x - c.x;
             let dy = m.y - c.y;
-            if dx * dx + dy * dy < 6400.0 && c.total() < cap * 0.7 {
+            let t = m.t as usize;
+            if dx * dx + dy * dy < 6400.0 && c.total() < cap * 0.6 && c.inv[t] < cap * SHARE[t] * 0.6 {
                 m.ativa = false;
-                c.inv[m.t as usize] += 1.0;
+                c.inv[t] += 1.0;
             }
         }
-        for _ in 0..4 {
+        for _ in 0..3 {
             let t = self.tipo_amb();
-            c.inv[t] += 1.0;
+            if c.inv[t] < cap * SHARE[t] {
+                c.inv[t] += 1.0;
+            }
         }
         c.energia = c.cap_energia() * 0.6;
         self.cel.push(c);
@@ -1485,7 +1498,8 @@ mod testes {
         for _ in 0..3000 {
             w.avancar(0.1);
         }
-        assert!(w.nasc >= 1, "nenhuma divisão");
+        println!("resumo: {}", w.resumo());
+        assert!(w.nasc >= 1, "nenhuma divisão: {}", w.resumo());
         assert!(w.cel.iter().any(|c| c.geracao >= 1 && c.n_mut >= 1));
     }
 
