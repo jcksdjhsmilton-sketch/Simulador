@@ -5,3 +5,5 @@ compatibility_minimum = 4.4
 [libraries]
 windows.debug.x86_64 = "res://bin/simulador_core.dll"
 windows.release.x86_64 = "res://bin/simulador_core.dll"
+linux.debug.x86_64 = "res://bin/libsimulador_core.so"
+linux.release.x86_64 = "res://bin/libsimulador_core.so"

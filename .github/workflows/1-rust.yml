@@ -1,0 +1,26 @@
+name: 1-rust
+on:
+  push:
+    branches: [main]
+    paths: ['rust/**', '.github/workflows/1-rust.yml']
+permissions:
+  contents: write
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/status.sh rust rodando
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: linux
+      - run: |
+          set -o pipefail
+          cd rust && cargo test 2>&1 | tee ../log.txt
+      - if: always()
+        run: bash .github/status.sh rust ${{ job.status }}

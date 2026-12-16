@@ -1,0 +1,36 @@
+name: 2-jogo
+on:
+  push:
+    branches: [main]
+    paths: ['godot/**', 'rust/**', '.github/workflows/2-jogo.yml']
+permissions:
+  contents: write
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/status.sh jogo rodando
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          shared-key: linux
+      - run: |
+          set -eo pipefail
+          exec > >(tee log.txt) 2>&1
+          (cd rust && cargo build)
+          mkdir -p godot/bin
+          cp rust/target/debug/libsimulador_core.so godot/bin/
+          curl -sSLfo g.zip https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
+          unzip -q g.zip
+          G=./Godot_v4.4.1-stable_linux.x86_64
+          timeout 90 $G --headless --path godot --import || true
+          timeout 90 $G --headless --path godot -- --smoke 2>&1 | tee smoke.txt
+          grep -q "SMOKE OK" smoke.txt
+          if grep -E "SCRIPT ERROR|Parse Error" smoke.txt; then exit 1; fi
+      - if: always()
+        run: bash .github/status.sh jogo ${{ job.status }}
