@@ -1,53 +1,45 @@
 extends Node3D
-# Mundo microscópico: um mapa só de água com moléculas e células ampliadas.
+# Mundo microscópico 2D. A simulação (moléculas, células, mutação, IA) roda em Rust (MicroSim);
+# aqui só entra o desenho (MultiMesh 2D com buffers prontos) e o controle.
 # Entra pelo botão "Microscópio" (ou zoom máximo sobre a água); sai pelo botão ou afastando o zoom.
-# Fica longe do planeta (OFS) e só usa a câmera e a simulação do jogo principal.
 
-const R := 100.0
-const POR := 25
-const MS := 5.0
-const OFS := Vector3(6000.0, 0.0, 0.0)
-const LIM := 60.0
-const MIN_ALT := 3.0
-const MAX_ALT := 45.0
-const BICHO := """shader_type spatial;
-render_mode unshaded, cull_disabled;
-void fragment() {
-	vec3 n = normalize(NORMAL);
-	vec3 l = normalize(vec3(0.3, 0.8, 0.5));
-	float luz = 0.65 + 0.4 * max(dot(n, l), 0.0);
-	float rim = pow(1.0 - clamp(dot(n, VIEW), 0.0, 1.0), 2.0);
-	float spec = pow(max(dot(reflect(-l, n), VIEW), 0.0), 24.0);
-	ALBEDO = pow(COLOR.rgb * luz + vec3(0.18) * rim + vec3(0.5) * spec, vec3(2.2));
-}"""
+const CAM_MIN := 0.35
+const CAM_MAX := 5.0
+const SAVE_M := "user://micro.dat"
+const NOMES_TIPO := ["Aleatória", "Rosa", "Amarela", "Azul", "Branca", "Verde"]
 
 var pai = null
 var ativo := false
-var raiz: Node3D
-var agua: MeshInstance3D
+var sm: Object
+var camada: CanvasLayer
+var fundo: ColorRect
+var mundo: Node2D
+var anel: Node2D
 var mm_mol: MultiMesh
 var mm_cel: MultiMesh
+var mm_int: MultiMesh
 var botao: Button
+var op_tipo: OptionButton
+var info_lbl: Label
 var mdir := Vector3(0, 1, 0)
 var mt1 := Vector3(1, 0, 0)
 var mt2 := Vector3(0, 0, 1)
-var fx := 0.0
-var fz := 0.0
-var malt := 16.0
-var mtilt := 0.9
-var t_micro := 0.0
-var t_des := 0.0
+var cx := 1200.0
+var cy := 750.0
+var esc := 1.3
 var alt_salva := 20.0
-var yaw_salvo := 0.0
-var pitch_salvo := 0.0
 var arrasto := 0.0
-var pal_mol := [Color(1.0, 0.6, 0.65), Color(0.95, 0.8, 0.3), Color(0.55, 0.65, 0.8), Color(1.0, 1.0, 1.0), Color(0.7, 0.82, 0.4)]
+var seed_m := -1
+var sel := -1
+var t_ui := 0.0
+var t_amb := 0.0
+var t_save := 0.0
+var tam := Vector2(2400, 1500)
 
-func _ruido(tipo: int, freq: float, ret: int = FastNoiseLite.RETURN_DISTANCE2_SUB) -> NoiseTexture2D:
+func _ruido(freq: float) -> NoiseTexture2D:
 	var n := FastNoiseLite.new()
-	n.noise_type = tipo
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	n.frequency = freq
-	n.cellular_return_type = ret
 	var t := NoiseTexture2D.new()
 	t.width = 256
 	t.height = 256
@@ -58,51 +50,72 @@ func _ruido(tipo: int, freq: float, ret: int = FastNoiseLite.RETURN_DISTANCE2_SU
 func _ready() -> void:
 	pai = get_parent()
 	process_priority = 100
-	raiz = Node3D.new()
-	raiz.position = OFS
-	raiz.visible = false
-	add_child(raiz)
-
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(900, 900)
-	agua = MeshInstance3D.new()
-	agua.mesh = pm
-	var sm := ShaderMaterial.new()
-	sm.shader = load("res://micro.gdshader") as Shader
-	sm.set_shader_parameter("ondas", _ruido(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.03))
-	sm.set_shader_parameter("fino", _ruido(FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 0.08))
-	sm.set_shader_parameter("pontos", _ruido(FastNoiseLite.TYPE_CELLULAR, 0.04, FastNoiseLite.RETURN_DISTANCE))
-	sm.set_shader_parameter("origem", OFS)
-	agua.material_override = sm
-	raiz.add_child(agua)
-
-	var bs := Shader.new()
-	bs.code = BICHO
-	var bm := ShaderMaterial.new()
-	bm.shader = bs
-	var c := Color(0.9, 0.9, 0.9)
-	var f_mol := [[Vector3.ZERO, Vector3(0.22, 0.22, 0.22), Color(1, 1, 1)], [Vector3(0.28, 0.08, 0.0), Vector3(0.12, 0.12, 0.12), c]]
-	var f_cel := [
-		[Vector3.ZERO, Vector3(0.5, 0.32, 0.45), c],
-		[Vector3(0.08, 0.27, 0.02), Vector3(0.18, 0.12, 0.18), Color(0.55, 0.42, 0.32)],
-		[Vector3(-0.25, 0.2, -0.15), Vector3(0.08, 0.06, 0.08), Color(0.75, 0.6, 0.45)],
-		[Vector3(0.2, 0.18, -0.22), Vector3(0.07, 0.05, 0.07), Color(0.75, 0.6, 0.45)],
-	]
-	mm_mol = criar_mm(pai.malha(f_mol), bm)
-	mm_cel = criar_mm(pai.malha(f_cel), bm)
+	sm = MicroSim.new()
+	tam = sm.tamanho()
+	sm.iniciar(1)
+	camada = CanvasLayer.new()
+	camada.layer = 0
+	camada.visible = false
+	add_child(camada)
+	fundo = ColorRect.new()
+	fundo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	camada.add_child(fundo)
+	fundo.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://micro.gdshader") as Shader
+	mat.set_shader_parameter("ondas", _ruido(0.03))
+	mat.set_shader_parameter("fino", _ruido(0.08))
+	fundo.material = mat
+	mundo = Node2D.new()
+	camada.add_child(mundo)
+	mm_mol = criar_mm("res://micro_mol.gdshader", false)
+	mm_cel = criar_mm("res://micro_cel.gdshader", true)
+	mm_int = criar_mm("res://micro_mol.gdshader", false)
+	anel = Node2D.new()
+	anel.visible = false
+	mundo.add_child(anel)
+	anel.draw.connect(_desenhar_anel)
+	if "--smoke" in OS.get_cmdline_user_args():
+		if testar():
+			print("MICRO SIM OK")
+		else:
+			print("SCRIPT ERROR: MICRO SIM FALHOU")
 	print("MICRO OK")
 
-func criar_mm(malha: Mesh, mat: Material) -> MultiMesh:
+func criar_mm(shader_path: String, custom: bool) -> MultiMesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
 	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.transform_format = MultiMesh.TRANSFORM_2D
 	mm.use_colors = true
-	mm.mesh = malha
-	var no := MultiMeshInstance3D.new()
+	mm.use_custom_data = custom
+	mm.mesh = q
+	var no := MultiMeshInstance2D.new()
 	no.multimesh = mm
-	no.material_override = mat
-	no.custom_aabb = AABB(Vector3(-300, -50, -300), Vector3(600, 100, 600))
-	raiz.add_child(no)
+	var m := ShaderMaterial.new()
+	m.shader = load(shader_path) as Shader
+	no.material = m
+	mundo.add_child(no)
 	return mm
+
+func _desenhar_anel() -> void:
+	anel.draw_arc(Vector2.ZERO, 1.0, 0.0, TAU, 48, Color(1, 1, 1, 0.9), 2.5 / maxf(anel.scale.x * esc, 0.01))
+
+func testar() -> bool:
+	var t = MicroSim.new()
+	t.iniciar(42)
+	for i in 8:
+		t.criar_celula(500.0 + i * 120.0, 600.0)
+	for i in 300:
+		t.avancar(0.5)
+	var a: PackedFloat32Array = t.render_mol(0, 0, 2400, 1500)
+	var b: PackedFloat32Array = t.render_cel(0, 0, 2400, 1500)
+	var c: PackedFloat32Array = t.render_int(0, 0, 2400, 1500)
+	var d: PackedFloat32Array = t.exportar()
+	var u = MicroSim.new()
+	var salvo: bool = u.importar(42, d)
+	print("micro: ", t.resumo(), " buffers ", a.size(), "/", b.size(), "/", c.size())
+	return a.size() % 12 == 0 and b.size() % 16 == 0 and c.size() % 12 == 0 and salvo
 
 func criar_botao() -> void:
 	botao = Button.new()
@@ -112,6 +125,22 @@ func criar_botao() -> void:
 	botao.pressed.connect(alternar)
 	pai.hud.add_child(botao)
 	botao.position = Vector2(12, 112)
+	op_tipo = OptionButton.new()
+	op_tipo.focus_mode = Control.FOCUS_NONE
+	for n in NOMES_TIPO:
+		op_tipo.add_item("Molécula: " + n)
+	op_tipo.custom_minimum_size = Vector2(150, 36)
+	op_tipo.visible = false
+	pai.hud.add_child(op_tipo)
+	op_tipo.position = Vector2(12, 156)
+	info_lbl = Label.new()
+	info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info_lbl.custom_minimum_size = Vector2(360, 0)
+	info_lbl.add_theme_font_size_override("font_size", 12)
+	info_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_lbl.visible = false
+	pai.hud.add_child(info_lbl)
+	info_lbl.position = Vector2(12, 200)
 
 func alternar() -> void:
 	if ativo:
@@ -123,7 +152,7 @@ func entrar() -> void:
 	if not pai.ativo or ativo:
 		return
 	var d: Vector3 = pai.dir_cam()
-	var nivel := (float(pai.sim.nivel_mar_raio()) - R) / 5.0
+	var nivel := (float(pai.sim.nivel_mar_raio()) - 100.0) / 5.0
 	if float(pai.sim.altura_em(d)) >= nivel:
 		pai.aviso = "Chegue sobre a água para ver o mundo microscópico"
 		return
@@ -131,56 +160,92 @@ func entrar() -> void:
 	var up := Vector3(0, 1, 0) if absf(d.y) < 0.95 else Vector3(1, 0, 0)
 	mt1 = up.cross(d).normalized()
 	mt2 = d.cross(mt1)
-	fx = 0.0
-	fz = 0.0
-	malt = 16.0
-	yaw_salvo = pai.yaw
-	pitch_salvo = pai.pitch
+	if seed_m != int(pai.seed_atual):
+		seed_m = int(pai.seed_atual)
+		sm.iniciar(seed_m)
+		cx = tam.x * 0.5
+		cy = tam.y * 0.5
+		esc = 1.3
+		sel = -1
+		carregar()
 	pai.alt = alt_salva
 	ativo = true
-	raiz.visible = true
+	camada.visible = true
+	get_viewport().disable_3d = true
+	pai.set_process(false)
 	botao.text = "Voltar ao planeta"
-	pai.cam.far = 700.0
-	pai.aviso = "Mundo microscópico: escolha Molécula ou Célula e clique para criar vida"
-	desenhar()
+	op_tipo.visible = true
+	info_lbl.visible = true
+	pai.aviso = "Ferramenta Molécula/Célula: clique para criar. Olhar: clique numa célula para ver os genes"
 
-func sair() -> void:
-	var dr: Vector3 = (mdir * R + mt1 * (fx / MS) + mt2 * (fz / MS)).normalized()
-	pai.pitch = asin(clampf(dr.y, -1.0, 1.0))
-	pai.yaw = atan2(dr.x, dr.z)
-	pai.alt = 2.5
-	pai.cam.far = 3000.0
+func sair(planeta: bool = true) -> void:
+	if not ativo:
+		return
+	guardar()
 	ativo = false
-	raiz.visible = false
+	camada.visible = false
+	anel.visible = false
+	get_viewport().disable_3d = false
+	pai.set_process(true)
+	if planeta:
+		var dr := (mdir * 100.0 + mt1 * ((cx - tam.x * 0.5) * 0.01) + mt2 * ((cy - tam.y * 0.5) * 0.01)).normalized()
+		pai.pitch = asin(clampf(dr.y, -1.0, 1.0))
+		pai.yaw = atan2(dr.x, dr.z)
+		pai.alt = 2.5
 	if botao != null:
 		botao.text = "Microscópio"
+		op_tipo.visible = false
+		info_lbl.visible = false
+
+func guardar() -> void:
+	if seed_m < 0:
+		return
+	var f := FileAccess.open(SAVE_M, FileAccess.WRITE)
+	if f:
+		f.store_var([seed_m, sm.exportar()])
+
+func carregar() -> void:
+	var f := FileAccess.open(SAVE_M, FileAccess.READ)
+	if not f:
+		return
+	var a = f.get_var()
+	if a is Array and a.size() == 2 and int(a[0]) == seed_m:
+		sm.importar(seed_m, a[1])
+
+func _notification(o: int) -> void:
+	if o == NOTIFICATION_WM_CLOSE_REQUEST and ativo:
+		guardar()
 
 func zoom(f: float) -> void:
-	if f > 1.0 and malt >= MAX_ALT - 0.1:
+	if f > 1.0 and esc <= CAM_MIN + 0.01:
 		sair()
 		return
-	malt = clampf(malt * f, MIN_ALT, MAX_ALT)
+	esc = clampf(esc / f, CAM_MIN, CAM_MAX)
 
-func dir_alvo(tela: Vector2) -> Vector3:
-	var o: Vector3 = pai.cam.project_ray_origin(tela) - OFS
-	var d: Vector3 = pai.cam.project_ray_normal(tela)
-	if d.y > -0.01:
-		return Vector3.ZERO
-	var h := o + d * (-o.y / d.y)
-	return (mdir * R + mt1 * (h.x / MS) + mt2 * (h.z / MS)).normalized()
+func mundo_em(tela: Vector2) -> Vector2:
+	var t := get_viewport().get_visible_rect().size
+	return Vector2(cx, cy) + (tela - t * 0.5) / esc
 
-func semear(tela: Vector2) -> void:
-	var p := dir_alvo(tela)
-	if p == Vector3.ZERO:
-		return
-	var r: int = pai.sim.semear(p, pai.ferramenta - 1)
-	pai.aviso = ["Vida criada", "Limite de população", "Lugar ruim para esse tipo"][r]
+func usar(tela: Vector2) -> void:
+	var w := mundo_em(tela)
+	var f: int = pai.ferramenta
+	if f == 0:
+		sel = int(sm.escolher(w.x, w.y))
+		pai.aviso = "Célula selecionada" if sel >= 0 else "Nenhuma célula aí"
+	elif f == 1:
+		sm.criar_molecula(w.x, w.y, op_tipo.selected - 1)
+		pai.aviso = "Moléculas criadas"
+	elif f == 2:
+		if sm.criar_celula(w.x, w.y):
+			pai.aviso = "Célula criada (o interior vem da água em volta)"
+		else:
+			pai.aviso = "Limite de células"
+	else:
+		pai.aviso = "Esse tipo de vida só existe no mundo visível"
 
 func remover(tela: Vector2) -> void:
-	var p := dir_alvo(tela)
-	if p == Vector3.ZERO:
-		return
-	var n: int = pai.sim.remover(p, clampf(malt * 0.05, 0.4, 2.0))
+	var w := mundo_em(tela)
+	var n: int = sm.remover(w.x, w.y, clampf(30.0 / esc, 10.0, 60.0))
 	pai.aviso = "%d removidos" % n
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -204,19 +269,16 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.is_action_pressed("zoom_out", true):
 			zoom(1.18)
 		elif not e.pressed and arrasto < 10.0:
-			if e.is_action_released("usar") and pai.ferramenta > 0:
-				semear(e.position)
+			if e.is_action_released("usar"):
+				usar(e.position)
 			elif e.is_action_released("remover"):
 				remover(e.position)
 	elif e is InputEventMouseMotion:
 		get_viewport().set_input_as_handled()
 		arrasto += e.relative.length()
-		if Input.is_action_pressed("inclinar"):
-			mtilt = clampf(mtilt + e.relative.y * 0.005, 0.2, 1.3)
-		elif Input.is_action_pressed("girar") or (pai.girar_esq and Input.is_action_pressed("usar")):
-			var k := malt * 0.0017
-			fx = clampf(fx - e.relative.x * k, -LIM, LIM)
-			fz = clampf(fz - e.relative.y * k, -LIM, LIM)
+		if Input.is_action_pressed("girar") or (pai.girar_esq and Input.is_action_pressed("usar")):
+			cx = clampf(cx - e.relative.x / esc, 0.0, tam.x)
+			cy = clampf(cy - e.relative.y / esc, 0.0, tam.y)
 	elif e is InputEventKey and e.pressed:
 		if e.is_action_pressed("zoom_in", true):
 			get_viewport().set_input_as_handled()
@@ -233,73 +295,78 @@ func _process(delta: float) -> void:
 	if not ativo:
 		return
 	if not pai.ativo:
-		sair()
+		sair(false)
 		return
-	t_micro += delta
-	# botões + e - mexem no zoom do jogo principal: converte para o zoom daqui
+	# botões + e - da barra mexem em pai.alt: converte para o zoom daqui
 	if pai.alt != alt_salva:
 		var f: float = pai.alt / alt_salva
 		pai.alt = alt_salva
 		zoom(f)
 		if not ativo:
 			return
-	pai.yaw = yaw_salvo
-	pai.pitch = pitch_salvo
-	var v := malt * 0.9 * delta
+	var tela := get_viewport().get_visible_rect().size
+	var v := 520.0 / esc * delta
 	var foco: bool = get_viewport().gui_get_focus_owner() != null
 	if pai.setas["cima"] or (not foco and Input.is_action_pressed("cima")):
-		fz -= v
+		cy -= v
 	if pai.setas["baixo"] or (not foco and Input.is_action_pressed("baixo")):
-		fz += v
+		cy += v
 	if pai.setas["esquerda"] or (not foco and Input.is_action_pressed("esquerda")):
-		fx -= v
+		cx -= v
 	if pai.setas["direita"] or (not foco and Input.is_action_pressed("direita")):
-		fx += v
-	fx = clampf(fx, -LIM, LIM)
-	fz = clampf(fz, -LIM, LIM)
-	agua.position = Vector3(fx, 0.0, fz)
-	var foc := OFS + Vector3(fx, 0.0, fz)
-	pai.cam.position = foc + Vector3(0.0, malt * cos(mtilt), malt * sin(mtilt))
-	pai.cam.near = 0.1
-	pai.cam.look_at(foc, Vector3.UP)
-	pai.env.background_color = Color(0.3, 0.58, 0.62)
-	t_des += delta
-	if t_des >= 0.1:
-		t_des = 0.0
-		desenhar()
-
-func desenhar() -> void:
-	var d: PackedFloat32Array = pai.sim.exportar()
-	var n := mini(int(d[11]), 800)
-	var mol := []
-	var cel := []
-	for k in n:
-		var o := 12 + k * POR
-		var t := int(d[o])
-		if t > 1:
-			continue
-		var q := Vector3(d[o + 2], d[o + 3], d[o + 4]) - mdir
-		var x := q.dot(mt1) * R * MS
-		var z := q.dot(mt2) * R * MS
-		if absf(x - fx) > 100.0 or absf(z - fz) > 100.0:
-			continue
-		var bob := sin(t_micro * 1.3 + float(k))
-		var rumo := d[o + 8]
-		if t == 0:
-			var sc := MS * 0.9
-			var cm: Color = pal_mol[int(fposmod(d[o + 9] * 97.0 + d[o + 10] * 31.0, 5.0))]
-			mol.append([Transform3D(Basis(Vector3.UP, rumo).scaled(Vector3(sc, sc, sc)), Vector3(x, 1.0 + 0.3 * bob, z)), cm])
+		cx += v
+	cx = clampf(cx, 0.0, tam.x)
+	cy = clampf(cy, 0.0, tam.y)
+	mundo.position = tela * 0.5 - Vector2(cx, cy) * esc
+	mundo.scale = Vector2(esc, esc)
+	var mat := fundo.material as ShaderMaterial
+	mat.set_shader_parameter("cam", Vector2(cx, cy))
+	mat.set_shader_parameter("tela", tela)
+	mat.set_shader_parameter("esc", esc)
+	t_amb += delta
+	if t_amb >= 0.5:
+		t_amb = 0.0
+		sm.set_amb(float(pai.sim.get_estado(1)), float(pai.sim.get_param(5)))
+	var vel: float = pai.vel
+	if vel > 0.0:
+		sm.avancar(minf(delta, 0.1) * vel)
+	desenhar(tela)
+	t_save += delta
+	if t_save > 60.0:
+		t_save = 0.0
+		guardar()
+	t_ui += delta
+	if t_ui >= 0.25:
+		t_ui = 0.0
+		pai.status.text = "Mundo microscópico 2D | Tempo %dx | FPS %d | Zoom %.1fx\n%s\n%s" % [int(vel), Engine.get_frames_per_second(), esc, sm.resumo(), pai.aviso]
+		if sel >= 0:
+			info_lbl.text = str(sm.info(sel))
 		else:
-			var sc2 := MS * (0.8 + d[o + 15] * 0.6)
-			var f := clampf(d[o + 17] * 1.8, 0.0, 1.0)
-			var cc := Color(0.93, 0.52, 0.3).lerp(Color(0.95, 0.78, 0.3), f)
-			cel.append([Transform3D(Basis(Vector3.UP, rumo).scaled(Vector3(sc2, sc2, sc2)), Vector3(x, 1.8 + 0.3 * bob, z)), cc])
-	preencher(mm_mol, mol)
-	preencher(mm_cel, cel)
+			info_lbl.text = "Ferramenta Olhar: clique numa célula para ver genes, interior e o último erro de mutação."
 
-func preencher(mm: MultiMesh, lista: Array) -> void:
-	if mm.instance_count != lista.size():
-		mm.instance_count = lista.size()
-	for i in lista.size():
-		mm.set_instance_transform(i, lista[i][0])
-		mm.set_instance_color(i, lista[i][1])
+func aplicar(mm: MultiMesh, buf: PackedFloat32Array, passo: int) -> void:
+	var n := buf.size() / passo
+	if mm.instance_count != n:
+		mm.instance_count = n
+	if n > 0:
+		mm.buffer = buf
+
+func desenhar(tela: Vector2) -> void:
+	var m := 100.0 / esc
+	var a := Vector2(cx, cy) - tela * 0.5 / esc - Vector2(m, m)
+	var b := Vector2(cx, cy) + tela * 0.5 / esc + Vector2(m, m)
+	aplicar(mm_mol, sm.render_mol(a.x, a.y, b.x, b.y), 12)
+	aplicar(mm_cel, sm.render_cel(a.x, a.y, b.x, b.y), 16)
+	aplicar(mm_int, sm.render_int(a.x, a.y, b.x, b.y), 12)
+	if sel >= 0:
+		var p: Vector3 = sm.pos_celula(sel)
+		if p.z > 0.0:
+			anel.visible = true
+			anel.position = Vector2(p.x, p.y)
+			anel.scale = Vector2(p.z * 1.05, p.z * 1.05)
+			anel.queue_redraw()
+		else:
+			sel = -1
+			anel.visible = false
+	else:
+		anel.visible = false
