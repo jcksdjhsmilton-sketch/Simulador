@@ -1,1 +1,62 @@
-jogo: rodando | commit 140950b | 03:08:18
+jogo: failure | commit 140950b | 03:08:36
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+---
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+SCRIPT ERROR: Invalid call. Nonexistent function 'agua_cores' in base 'SimMundo'.
+          at: criar_chunk (res://main.gd:776)
+chunks 0 fino false agua 0 raio 102.90 removidos 0
+SMOKE FALHOU
