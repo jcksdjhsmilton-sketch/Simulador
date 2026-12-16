@@ -41,6 +41,7 @@ jobs:
           ls -l dist
           test -f dist/simulador_core.dll
           timeout 120 dist/Simulador.exe --headless --log-file "$(pwd -W)/smoke.txt" -- --smoke || { cat smoke.txt; exit 1; }
+          grep -q "MICRO OK" smoke.txt || { cat smoke.txt; exit 1; }
           7z a Simulador-win64.zip ./dist/*
           gh release create v0.1.${{ github.run_number }} Simulador-win64.zip --target $GITHUB_SHA --title "Simulador v0.1.${{ github.run_number }}" --notes "Extraia tudo numa pasta e abra Simulador.exe."
       - if: always()
