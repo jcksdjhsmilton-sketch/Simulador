@@ -282,11 +282,18 @@ pub fn mutar(g: &mut [f32; NG], rng: &mut Rng, forca: f32) -> (usize, u8, f32, f
                 g[i] = antes * (1.0 + rng.n() * 0.35 * forca) + rng.n() * 0.05 * forca;
             }
             2 => {
-                let j = rng.i(NG);
+                // agressividade não troca de valor de uma vez (predador não nasce do nada)
+                let mut j = rng.i(NG);
+                if j == G_AGRES || i == G_AGRES {
+                    j = i;
+                }
                 g.swap(i, j);
             }
             3 => {
-                let j = rng.i(NG);
+                let mut j = rng.i(NG);
+                if j == G_AGRES || i == G_AGRES {
+                    j = i;
+                }
                 g[i] = (antes + g[j]) * 0.5 + rng.n() * 0.02;
             }
             4 => {
@@ -870,8 +877,8 @@ impl MicroMundo {
 
         // ---- metabolismo ----
         let movendo = if sp2 > 4.0 { 1.0 } else { 0.3 };
-        let gasto = 0.18
-            + 0.22 * g[G_METAB] * c.m
+        let gasto = 0.12
+            + 0.2 * g[G_METAB] * c.m
             + 0.03 * g[G_VISAO]
             + 0.05 * g[G_INTEL]
             + 0.06 * g[G_VEL] * movendo
@@ -882,7 +889,7 @@ impl MicroMundo {
         if c.energia < cap_e * 0.9 && c.inv[1] >= 0.5 {
             let n = (1.6 * dt).min(c.inv[1]);
             c.inv[1] -= n;
-            c.energia += n * 7.0 * g[G_EFIC];
+            c.energia += n * 9.0 * g[G_EFIC];
             c.inv[3] += n * 0.35;
         }
         if g[G_FOTO] > 0.01 && c.inv[4] >= 0.3 {
@@ -1495,12 +1502,17 @@ mod testes {
                 ativa: true,
             });
         }
+        let mut visto = false;
         for _ in 0..3000 {
             w.avancar(0.1);
+            if let Some(c) = w.cel.iter().find(|c| c.geracao >= 1) {
+                assert!(c.n_mut >= 1, "filha sem mutação");
+                visto = true;
+                break;
+            }
         }
         println!("resumo: {}", w.resumo());
-        assert!(w.nasc >= 1, "nenhuma divisão: {}", w.resumo());
-        assert!(w.cel.iter().any(|c| c.geracao >= 1 && c.n_mut >= 1));
+        assert!(visto, "nenhuma divisão: {}", w.resumo());
     }
 
     #[test]
