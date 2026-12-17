@@ -1,1 +1,1 @@
-release: success | commit 252e6a2 | 03:38:58
+release: rodando | commit bcbd934 | 00:51:43
