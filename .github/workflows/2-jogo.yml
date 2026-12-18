@@ -8,7 +8,7 @@ permissions:
 jobs:
   j:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -22,15 +22,16 @@ jobs:
       - run: |
           set -eo pipefail
           exec > >(tee log.txt) 2>&1
-          (cd rust && cargo build)
+          (cd rust && cargo build --workspace)
           mkdir -p godot/bin
-          cp rust/target/debug/libsimulador_core.so godot/bin/
+          cp rust/target/debug/libsimulador_core.so rust/target/debug/libsimulador_micro.so rust/target/debug/libsimulador_genesis.so godot/bin/
           curl -sSLfo g.zip https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
           unzip -q g.zip
           G=./Godot_v4.4.1-stable_linux.x86_64
           timeout 90 $G --headless --path godot --import || true
           timeout 90 $G --headless --path godot -- --smoke 2>&1 | tee smoke.txt
           grep -q "SMOKE OK" smoke.txt
+          grep -q "MICRO SIM OK" smoke.txt
           if grep -E "SCRIPT ERROR|Parse Error" smoke.txt; then exit 1; fi
       - if: always()
         run: bash .github/status.sh jogo ${{ job.status }}

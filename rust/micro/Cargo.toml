@@ -1,0 +1,11 @@
+[package]
+name = "simulador_micro"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+godot = { version = "0.4", features = ["api-4-4"] }
+catalogo = { path = "../catalogo" }

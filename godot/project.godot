@@ -6,6 +6,11 @@ config/name="Simulador"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.4", "Forward Mobile")
 
+[debug]
+
+file_logging/enable_file_logging=true
+file_logging/log_path="user://logs/godot.log"
+
 [display]
 
 window/size/viewport_width=1280

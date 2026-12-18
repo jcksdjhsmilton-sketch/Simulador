@@ -8,7 +8,7 @@ permissions:
 jobs:
   j:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -21,6 +21,6 @@ jobs:
           shared-key: linux
       - run: |
           set -o pipefail
-          cd rust && cargo test 2>&1 | tee ../log.txt
+          cd rust && cargo test --workspace 2>&1 | tee ../log.txt
       - if: always()
         run: bash .github/status.sh rust ${{ job.status }}

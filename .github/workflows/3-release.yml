@@ -8,7 +8,7 @@ permissions:
 jobs:
   j:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
       GODOT: 4.4.1
@@ -24,9 +24,9 @@ jobs:
         run: |
           set -eo pipefail
           exec > >(tee log.txt) 2>&1
-          (cd rust && cargo build --release)
+          (cd rust && cargo build --release --workspace)
           mkdir -p godot/bin dist
-          cp rust/target/release/simulador_core.dll godot/bin/
+          cp rust/target/release/simulador_core.dll rust/target/release/simulador_micro.dll rust/target/release/simulador_genesis.dll godot/bin/
           base=https://github.com/godotengine/godot/releases/download/$GODOT-stable
           curl -sSLfo godot.zip $base/Godot_v$GODOT-stable_win64.exe.zip
           curl -sSLfo tpl.tpz $base/Godot_v$GODOT-stable_export_templates.tpz
@@ -40,10 +40,12 @@ jobs:
           timeout 180 $G --headless --path godot --export-release Windows ../dist/Simulador.exe
           ls -l dist
           test -f dist/simulador_core.dll
+          test -f dist/simulador_micro.dll
+          test -f dist/simulador_genesis.dll
           timeout 120 dist/Simulador.exe --headless --log-file "$(pwd -W)/smoke.txt" -- --smoke || { cat smoke.txt; exit 1; }
-          grep -q "MICRO OK" smoke.txt || { cat smoke.txt; exit 1; }
+          grep -q "MICRO SIM OK" smoke.txt || { cat smoke.txt; exit 1; }
           7z a Simulador-win64.zip ./dist/*
-          gh release create v0.1.${{ github.run_number }} Simulador-win64.zip --target $GITHUB_SHA --title "Simulador v0.1.${{ github.run_number }}" --notes "Extraia tudo numa pasta e abra Simulador.exe."
+          gh release create v0.1.${{ github.run_number }} Simulador-win64.zip --target $GITHUB_SHA --title "Simulador v0.1.${{ github.run_number }}" --notes "Extraia tudo numa pasta e abra Simulador.exe. Agora com 3 DLLs (core, micro, genesis)."
       - if: always()
         shell: bash
         run: bash .github/status.sh release ${{ job.status }}

@@ -1,7 +1,6 @@
 #![allow(dead_code)]
 use godot::prelude::*;
 
-mod micro;
 mod relevo;
 mod sim;
 use relevo::Agua;
@@ -66,6 +65,17 @@ impl SimMundo {
     #[func]
     fn status(&self) -> GString {
         GString::from(self.m.status().as_str())
+    }
+
+    /// líquido, pigmento, atmosfera e rochas sorteados do catálogo para este planeta
+    #[func]
+    fn sabor_texto(&self) -> GString {
+        GString::from(self.m.sabor.resumo().as_str())
+    }
+
+    #[func]
+    fn ultimo_evento(&self) -> GString {
+        GString::from(self.m.evento.as_str())
     }
 
     #[func]

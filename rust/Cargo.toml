@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "catalogo", "micro", "genesis"]
+resolver = "2"
+
 [package]
 name = "simulador_core"
 version = "0.1.0"
@@ -8,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 godot = { version = "0.4", features = ["api-4-4"] }
+catalogo = { path = "catalogo" }
 
 [profile.release]
 opt-level = 3
