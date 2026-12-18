@@ -1,6 +1,9 @@
 //! Núcleo da simulação (Rust puro, sem tipos do Godot).
 //! Planeta procedural por seed, evolução geológica em anos reais, vida com mutações aleatórias.
+//! O "sabor" de cada planeta (rochas, líquido, pigmento, eventos, formas de animal) vem do
+//! catálogo de possibilidades (crate `catalogo`): aleatoriedade real dentro de uma lista enorme.
 
+use catalogo::{Sabor, C_ANIMAL, C_EVENTO, C_PLANTA};
 use std::collections::HashMap;
 use std::f32::consts::PI;
 
@@ -227,6 +230,8 @@ pub struct Entidade {
     pub idade: f32,
     pub rumo: f32,
     pub stats: [f32; N_STATS],
+    /// id da forma no catálogo (animal: plano corporal + locomoção; planta: formato)
+    pub forma: u16,
 }
 
 pub fn stats_base(rng: &mut Rng) -> [f32; N_STATS] {
@@ -309,6 +314,32 @@ fn promover(e: &mut Entidade, s: f32, rng: &mut Rng) {
     if (t != e.tipo || v != e.variante) && terreno_ok(t, v, e.h, s) {
         e.tipo = t;
         e.variante = v;
+        if t == T_ANIMAL {
+            e.forma = catalogo::forma_animal(rng.f(), v);
+        } else if t == T_PLANTA {
+            e.forma = catalogo::forma_planta(rng.f());
+        }
+    }
+}
+
+/// garante que a forma do animal combina com onde ele vive (peixe nada, bicho de terra não)
+fn coerente(e: &mut Entidade, rng: &mut Rng) {
+    if e.tipo != T_ANIMAL {
+        return;
+    }
+    let it = catalogo::item(e.forma);
+    if it.cat != C_ANIMAL {
+        e.forma = catalogo::forma_animal(rng.f(), e.variante);
+        return;
+    }
+    let nada = it.tag == 0;
+    let ok = match e.variante {
+        1 => nada,
+        0 => !nada,
+        _ => true,
+    };
+    if !ok {
+        e.forma = catalogo::forma_animal(rng.f(), e.variante);
     }
 }
 
@@ -365,6 +396,10 @@ pub struct Mundo {
     pub espera: f64,
     /// constante de tempo do resfriamento (anos)
     pub tau_t: f64,
+    /// o que o catálogo sorteou para este planeta (rochas, líquido, pigmento...)
+    pub sabor: Sabor,
+    /// último evento aleatório (impacto, vulcão, glaciação...)
+    pub evento: String,
 }
 
 impl Default for Mundo {
@@ -405,9 +440,11 @@ impl Mundo {
             chuva: r.range(0.25, 0.85),
             mutacao: r.range(0.2, 0.6),
         };
-        let espera = r.range(30.0e6, 200.0e6) as f64;
-        let tau_t = r.range(80.0e6, 180.0e6) as f64;
+        let ta = -50.0 + 110.0 * (1.0 - p.reflexao) + (p.nucleo - 4000.0) / 120.0 - p.chuva * 8.0;
         let su = seed as u64;
+        let sabor = Sabor::sortear(su, ta);
+        let espera = (r.range(30.0e6, 200.0e6) * sabor.k_vida) as f64;
+        let tau_t = (r.range(80.0e6, 180.0e6) * sabor.k_tau) as f64;
         let nseed = ((su ^ (su >> 32)) as u32).wrapping_mul(2_654_435_761);
         // planeta recém-formado: superfície de magma
         let temp = 1200.0 + (p.nucleo - 1000.0) * 0.15;
@@ -433,6 +470,8 @@ impl Mundo {
             anos_hab: 0.0,
             espera,
             tau_t,
+            sabor,
+            evento: String::new(),
         };
         m.atualizar_bucket();
         m
@@ -478,37 +517,45 @@ impl Mundo {
         (c * 2.0 + f * 0.6).clamp(-1.0, 1.0)
     }
 
+    /// cor do terreno: rochas, líquido e pigmento vêm do sabor sorteado no catálogo
     pub fn cor(&self, h: f32, s: f32, d: V3) -> V3 {
+        let sab = &self.sabor;
         let var = value_noise(self.nseed ^ 0xA5A5, [d[0] * 70.0, d[1] * 70.0, d[2] * 70.0]) * 0.05;
         let lt = self.temp_local(self.temp, d[1]);
-        let c: V3 = if self.temp > 150.0 {
+        let tem_liq = self.agua > 0.03;
+        let gelo = tem_liq && lt < sab.liq_tmin;
+        let c: V3 = if self.temp > sab.liq_tmax.max(150.0) {
             let m = (fbm(self.nseed ^ 0x77, [d[0] * 7.0, d[1] * 7.0, d[2] * 7.0], 3) * 1.6 + 0.5)
                 .clamp(0.0, 1.0);
             let hot = ((self.temp - 150.0) / 250.0).clamp(0.0, 1.0);
             mix([0.13, 0.09, 0.08], [1.0, 0.38, 0.05], m * hot)
         } else if h < s {
-            if lt < -2.0 {
-                [0.86, 0.93, 1.0]
+            if gelo {
+                mix(sab.liq_cor, [0.95, 0.97, 1.0], 0.75)
             } else {
                 let prof = ((s - h) * 1.5).clamp(0.0, 1.0);
-                mix([0.12, 0.38, 0.72], [0.03, 0.12, 0.38], prof)
+                mix(sab.liq_cor, mul(sab.liq_cor, 0.3), prof)
             }
         } else {
             let rel = h - s;
-            if lt < -2.0 {
-                [0.93, 0.95, 0.98]
-            } else if rel < 0.07 {
-                [0.78, 0.72, 0.50]
+            if gelo {
+                mix([0.93, 0.95, 0.98], sab.liq_cor, 0.12)
+            } else if rel < 0.07 && tem_liq {
+                mix(sab.rocha_cor[3], [0.9, 0.85, 0.7], 0.55)
             } else {
                 let alt = (rel / 1.2).clamp(0.0, 1.0);
-                let mut c = mix([0.45, 0.38, 0.30], [0.55, 0.55, 0.57], alt);
+                let mut c = mix(sab.rocha_cor[0], sab.rocha_cor[1], alt);
+                let p2 = (fbm(self.nseed ^ 0x2B, [d[0] * 6.0, d[1] * 6.0, d[2] * 6.0], 3) * 1.4 + 0.5)
+                    .clamp(0.0, 1.0);
+                c = mix(c, sab.rocha_cor[2], p2 * 0.6);
                 if rel > 0.9 {
-                    c = [0.95, 0.96, 1.0];
+                    let topo = if tem_liq { [0.95, 0.96, 1.0] } else { sab.rocha_cor[3] };
+                    c = mix(c, topo, 0.9);
                 }
                 let patch =
                     (fbm(self.nseed ^ 0x31, [d[0] * 9.0, d[1] * 9.0, d[2] * 9.0], 3) * 1.5 + 0.75)
                         .clamp(0.0, 1.0);
-                mix(c, [0.20, 0.50, 0.17], self.veg * patch * (1.0 - alt * 0.6))
+                mix(c, sab.pig_cor, self.veg * patch * (1.0 - alt * 0.6))
             }
         };
         [
@@ -583,7 +630,7 @@ impl Mundo {
     }
 
     // ----- tempo -----
-    /// Avança `anos` anos reais. A geologia (resfriamento, água) usa o tempo real;
+    /// Avança `anos` anos reais. A geologia (resfriamento, líquido, eventos) usa o tempo real;
     /// a biologia roda no máximo BIO_MAX anos-biológicos por chamada.
     pub fn avancar(&mut self, anos: f64) {
         if anos <= 0.0 {
@@ -599,14 +646,40 @@ impl Mundo {
         self.idade += anos;
     }
 
+    /// sorteia um evento do catálogo (impacto, vulcão, glaciação...) e aplica seus efeitos
+    fn evento_aleatorio(&mut self) {
+        let ev = catalogo::escolher(C_EVENTO, self.rng.f(), |_| 1.0);
+        self.temp = (self.temp + ev.a).clamp(-200.0, 3000.0);
+        self.agua = (self.agua + ev.b).clamp(0.0, 1.0);
+        let mort = ev.c;
+        if mort > 0.0 {
+            for e in self.ents.iter_mut() {
+                if self.rng.f() < mort {
+                    e.energia = -1.0;
+                }
+            }
+        }
+        self.evento = format!("{} ({})", ev.nome, fmt_anos(self.idade));
+    }
+
     fn fisica(&mut self, anos: f64) {
+        // eventos aleatórios: quantos acontecem depende da taxa deste planeta
+        let lam = (self.sabor.taxa_evento as f64) * anos / 1.0e9;
+        let mut ne = lam.floor() as usize;
+        if (self.rng.f() as f64) < lam.fract() {
+            ne += 1;
+        }
+        for _ in 0..ne.min(3) {
+            self.evento_aleatorio();
+        }
+
         let alvo = self.temp_alvo() as f64;
         let k = 1.0 - (-anos / self.tau_t).exp();
         let t = self.temp as f64;
         self.temp = (t + (alvo - t) * k) as f32;
-        if self.temp < 100.0 {
-            let amax = ((0.15 + 0.7 * self.p.chuva).min(0.95)) as f64;
-            let tau_w = 150.0e6 / (0.4 + self.p.chuva as f64);
+        if self.temp < self.sabor.liq_tmax {
+            let amax = ((self.sabor.amax * (0.5 + self.p.chuva)).min(0.95)) as f64;
+            let tau_w = 150.0e6 * (self.sabor.k_tau as f64) / (0.4 + self.p.chuva as f64);
             let kw = 1.0 - (-anos / tau_w).exp();
             let a = self.agua as f64;
             self.agua = (a + (amax - a) * kw) as f32;
@@ -617,11 +690,11 @@ impl Mundo {
         }
         self.agua = self.agua.clamp(0.0, 1.0);
 
-        let tf = (-((self.temp - 18.0) / 35.0).powi(2)).exp();
+        let tf = (-((self.temp - self.sabor.tc) / self.sabor.tw).powi(2)).exp();
         let wf = (self.agua / 0.25).clamp(0.0, 1.0);
         let est = (if self.p.lua > 0.5 { 1.0 } else { 0.8 })
             * (1.0 - ((self.p.inclinacao - 23.0) / 50.0).abs().min(1.0) * 0.3);
-        self.habit = tf * wf * est;
+        self.habit = tf * wf * est * (0.25 + 0.75 * self.sabor.liq_vida);
         if self.habit > 0.4 {
             self.anos_hab += anos;
         }
@@ -687,6 +760,7 @@ impl Mundo {
                         idade: 0.0,
                         rumo: 0.0,
                         stats: st,
+                        forma: 0,
                     });
                     self.cont[0] += 1;
                     break;
@@ -768,6 +842,7 @@ impl Mundo {
         let temp = self.temp;
         let habit = self.habit;
         let mutp = self.p.mutacao;
+        let off = self.sabor.tc - 18.0;
         let mut grade = Grade::default();
         for (k, e) in ents.iter().enumerate() {
             grade.add(k as u32, e.dir);
@@ -781,7 +856,7 @@ impl Mundo {
             let mut e = ents[i];
             e.idade += dt;
             let st = e.stats;
-            let lt = self.temp_local(temp, e.dir[1]);
+            let lt = self.temp_local(temp, e.dir[1]) - off;
             let lo = -10.0 - st[S_RFRIO] * 50.0;
             let hi = 35.0 + st[S_RCALOR] * 70.0;
             let stress = if lt > hi {
@@ -952,6 +1027,28 @@ impl Mundo {
                         if self.rng.f() < 0.15 + mutp * 0.7 {
                             mutar(&mut f, &mut self.rng, 0.4 + mutp * 1.2);
                             promover(&mut f, s, &mut self.rng);
+                            // animal evolui para outro animal: muda de plano corporal ou de locomoção
+                            if f.tipo == T_ANIMAL && self.rng.f() < 0.10 + mutp * 0.3 {
+                                let u1 = self.rng.f();
+                                let u2 = self.rng.f();
+                                let nf = catalogo::forma_vizinha(f.forma, u1, u2);
+                                let nada = catalogo::item(nf).tag == 0;
+                                let nv: u8 = if nada {
+                                    1
+                                } else if f.variante == 1 {
+                                    0
+                                } else {
+                                    f.variante
+                                };
+                                if terreno_ok(T_ANIMAL, nv, f.h, s) {
+                                    f.forma = nf;
+                                    f.variante = nv;
+                                }
+                            }
+                            if (f.tipo == T_PLANTA || f.tipo == T_ARVORE) && self.rng.f() < 0.10 {
+                                f.forma = catalogo::forma_planta(self.rng.f());
+                            }
+                            coerente(&mut f, &mut self.rng);
                         }
                         nasc.push(f);
                     } else {
@@ -1017,6 +1114,11 @@ impl Mundo {
             }
             _ => {}
         }
+        let forma = match tipo {
+            T_ANIMAL => catalogo::forma_animal(self.rng.f(), var),
+            T_PLANTA | T_ARVORE => catalogo::forma_planta(self.rng.f()),
+            _ => 0,
+        };
         let rumo = self.rng.f() * 2.0 * PI;
         self.ents.push(Entidade {
             tipo,
@@ -1027,18 +1129,23 @@ impl Mundo {
             idade: 0.0,
             rumo,
             stats: st,
+            forma,
         });
         self.recontar();
         0
     }
 
     // ----- render das entidades (buffer de MultiMesh: 12 transform + 4 cor) -----
+    // moléculas e células só existem no mundo microscópico: aqui ficam invisíveis (escala zero)
     pub fn render_buffer(&self) -> (Vec<f32>, usize) {
         let mut buf = vec![0f32; CAP * 16];
         let s = self.nivel_mar();
         let n = self.ents.len().min(CAP);
         for (k, e) in self.ents.iter().take(n).enumerate() {
-            let (col, sz, hf) = visual(e);
+            if e.tipo == T_MOLECULA || e.tipo == T_CELULA {
+                continue;
+            }
+            let (col, sz, hf) = visual(e, &self.sabor);
             let up = e.dir;
             let rf = if up[1].abs() < 0.95 {
                 [0.0, 1.0, 0.0]
@@ -1099,6 +1206,10 @@ impl Mundo {
             v.extend_from_slice(&e.stats);
         }
         v.push(self.anos_hab as f32);
+        // formas (catálogo) ficam no fim para não quebrar saves antigos
+        for e in &self.ents {
+            v.push(e.forma as f32);
+        }
         v
     }
 
@@ -1123,6 +1234,8 @@ impl Mundo {
         m.idade = d[7] as f64;
         m.temp = d[8];
         m.agua = d[9];
+        let fim = 12 + n * por;
+        let tem_formas = d.len() >= fim + 1 + n;
         for k in 0..n {
             let o = 12 + k * por;
             let mut e = Entidade {
@@ -1134,6 +1247,7 @@ impl Mundo {
                 idade: d[o + 7],
                 rumo: d[o + 8],
                 stats: [0.0; N_STATS],
+                forma: if tem_formas { d[fim + 1 + k] as u16 } else { 0 },
             };
             for q in 0..N_STATS {
                 e.stats[q] = d[o + 9 + q];
@@ -1143,11 +1257,19 @@ impl Mundo {
             }
             m.ents.push(e);
         }
-        let fim = 12 + n * por;
         if d.len() > fim {
             m.anos_hab = d[fim] as f64;
         } else {
             m.anos_hab = m.espera;
+        }
+        // saves antigos (ou formas inválidas): sorteia uma forma compatível
+        for e in m.ents.iter_mut() {
+            let cat = catalogo::item(e.forma).cat;
+            if e.tipo == T_ANIMAL && cat != C_ANIMAL {
+                e.forma = catalogo::forma_animal(m.rng.f(), e.variante);
+            } else if (e.tipo == T_PLANTA || e.tipo == T_ARVORE) && cat != C_PLANTA {
+                e.forma = catalogo::forma_planta(m.rng.f());
+            }
         }
         m.limite = self.limite;
         m.recontar();
@@ -1157,11 +1279,17 @@ impl Mundo {
     }
 
     pub fn status(&self) -> String {
+        let ev = if self.evento.is_empty() {
+            "nenhum ainda"
+        } else {
+            self.evento.as_str()
+        };
         format!(
-            "Seed {} | Idade {}\nTemp {:.0} C | Agua {:.0}% | Habitabilidade {:.0}%\nMol {}  Cel {}  Ani {}  Pla {}  Arv {}  Fun {}",
+            "Seed {} | Idade {}\nTemp {:.0} C | {} {:.0}% | Habitabilidade {:.0}%\nMol {}  Cel {}  Ani {}  Pla {}  Arv {}  Fun {}\nPigmento: {} | Rochas: {}, {}\nÚltimo evento: {}",
             self.seed,
             fmt_anos(self.idade),
             self.temp,
+            self.sabor.liq_nome,
             self.agua * 100.0,
             self.habit * 100.0,
             self.cont[0],
@@ -1169,34 +1297,55 @@ impl Mundo {
             self.cont[2],
             self.cont[3],
             self.cont[4],
-            self.cont[5]
+            self.cont[5],
+            self.sabor.pig_nome,
+            self.sabor.rocha_nome[0],
+            self.sabor.rocha_nome[1],
+            ev
         )
     }
 }
 
 /// (cor, tamanho, fator de altura)
-fn visual(e: &Entidade) -> (V3, f32, f32) {
+fn visual(e: &Entidade, sab: &Sabor) -> (V3, f32, f32) {
     let st = &e.stats;
     let tam = st[S_TAMANHO];
     let tint = (st[S_INTELIGENCIA] - 0.3) * 0.25;
     let g = (e.idade / 15.0).min(1.0) * 0.6 + 0.4;
+    let it = catalogo::item(e.forma);
+    let c01 = |c: V3| -> V3 {
+        [
+            (c[0] + tint).clamp(0.0, 1.0),
+            (c[1] + tint).clamp(0.0, 1.0),
+            (c[2] + tint).clamp(0.0, 1.0),
+        ]
+    };
     match e.tipo {
         T_MOLECULA => ([0.55, 0.95, 0.35], 0.9, 1.0),
-        T_CELULA => {
-            let f = st[S_FOTO].clamp(0.0, 1.0);
-            ([0.92 + 0.03 * f, 0.55 + 0.25 * f + tint, 0.28 + 0.05 * f], 1.3, 1.0)
-        }
+        T_CELULA => ([0.92, 0.6, 0.3], 1.3, 1.0),
         T_ANIMAL => {
-            let c = match e.variante {
-                0 => [0.95, 0.78, 0.25],
-                1 => [0.30, 0.80, 1.0],
-                _ => [0.85, 0.30, 1.0],
+            let (fa, fb, base) = if it.cat == C_ANIMAL {
+                (it.a, it.b, it.cor)
+            } else {
+                (1.0, 1.0, [0.95, 0.78, 0.25])
             };
-            (c, 1.8 + tam * 2.2, 1.0)
+            (c01(base), (1.8 + tam * 2.2) * fa, fb.max(0.3))
         }
-        T_PLANTA => ([0.30, 0.80 + tint, 0.30], (1.2 + tam * 1.5) * g, 1.3),
-        T_ARVORE => ([0.10, 0.50 + tint, 0.15], (2.2 + tam * 1.5) * g, 2.2),
-        _ => ([0.80, 0.70, 0.85], 1.4 * g, 0.8),
+        T_PLANTA => {
+            let (fa, fb, lc) = if it.cat == C_PLANTA { (it.a, it.b, it.c) } else { (1.0, 1.0, 1.0) };
+            let pc = mul(sab.pig_cor, lc);
+            (c01(pc), (1.2 + tam * 1.5) * g * fa, 1.3 * fb)
+        }
+        T_ARVORE => {
+            let (fa, fb, lc) = if it.cat == C_PLANTA { (it.a, it.b, it.c) } else { (1.0, 1.0, 1.0) };
+            let pc = mul(sab.pig_cor, lc * 0.7);
+            (c01(pc), (2.2 + tam * 1.5) * g * fa, 2.2 * fb)
+        }
+        _ => {
+            let pc = sab.pig_cor;
+            let inv = [1.0 - pc[0] * 0.6, 1.0 - pc[1] * 0.6, 1.0 - pc[2] * 0.6];
+            (mix(inv, [0.9, 0.9, 0.9], 0.4), 1.4 * g, 0.8)
+        }
     }
 }
 
@@ -1211,6 +1360,7 @@ mod testes {
         let d = norm([0.3, 0.5, 0.8]);
         assert_eq!(a.altura(d), b.altura(d));
         assert_eq!(a.p.nucleo, b.p.nucleo);
+        assert_eq!(a.sabor.liq_nome, b.sabor.liq_nome);
     }
 
     #[test]
@@ -1223,24 +1373,48 @@ mod testes {
     }
 
     #[test]
-    fn geologia_em_anos_reais() {
+    fn geologia_aleatoria_e_limitada() {
         let mut m = Mundo::novo(11);
         assert!(m.temp > 1000.0 && m.agua == 0.0);
-        for _ in 0..40 {
+        for _ in 0..80 {
             m.avancar(20.0e6);
         }
-        assert!(m.temp < 100.0, "temp={}", m.temp);
-        for _ in 0..40 {
-            m.avancar(20.0e6);
-        }
-        assert!(m.agua > 0.1, "agua={}", m.agua);
+        assert!(m.temp.is_finite() && m.agua >= 0.0 && m.agua <= 1.0);
         assert!(m.idade > 1.5e9);
-        assert!(m.temp.is_finite() && m.agua <= 1.0);
+    }
+
+    #[test]
+    fn planetas_diferentes_entre_si() {
+        let mut liq = std::collections::HashSet::new();
+        let mut secos = 0;
+        for s in 0..60 {
+            let m = Mundo::novo(s);
+            liq.insert(m.sabor.liquido);
+            if m.sabor.amax < 0.1 {
+                secos += 1;
+            }
+        }
+        assert!(liq.len() >= 4, "liquidos={}", liq.len());
+        assert!(secos >= 1, "nenhum planeta seco em 60");
+    }
+
+    #[test]
+    fn evento_aplica_efeito() {
+        let mut m = Mundo::novo(5);
+        m.temp = 20.0;
+        m.agua = 0.5;
+        for _ in 0..40 {
+            m.evento_aleatorio();
+        }
+        assert!(!m.evento.is_empty());
+        assert!(m.temp.is_finite() && m.agua >= 0.0 && m.agua <= 1.0);
     }
 
     #[test]
     fn simulacao_estavel() {
         let mut m = Mundo::novo(7);
+        m.sabor = Sabor::padrao();
+        m.sabor.amax = 0.8;
         m.p.reflexao = 0.3;
         m.p.nucleo = 4000.0;
         m.p.chuva = 0.6;
@@ -1271,5 +1445,28 @@ mod testes {
         let (buf, n) = m.render_buffer();
         assert_eq!(buf.len(), CAP * 16);
         assert_eq!(n, m.ents.len().min(CAP));
+    }
+
+    #[test]
+    fn animais_evoluem_de_forma() {
+        let mut m = Mundo::novo(9);
+        m.sabor = Sabor::padrao();
+        let mut r = Rng::new(3);
+        let mut e = Entidade {
+            tipo: T_ANIMAL,
+            variante: 1,
+            dir: [0.0, 1.0, 0.0],
+            h: -0.5,
+            energia: 1.0,
+            idade: 0.0,
+            rumo: 0.0,
+            stats: stats_base(&mut r),
+            forma: catalogo::forma_animal(0.4, 1),
+        };
+        coerente(&mut e, &mut r);
+        assert_eq!(catalogo::item(e.forma).tag, 0);
+        let f0 = e.forma;
+        let nf = catalogo::forma_vizinha(f0, 0.9, 0.7);
+        assert_ne!(nf, f0);
     }
 }
