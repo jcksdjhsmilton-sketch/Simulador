@@ -1,16 +1,22 @@
 extends Node3D
-# Mundo microscópico 2D. A simulação (moléculas, células, mutação, IA) roda em Rust (MicroSim);
-# aqui só entra o desenho (MultiMesh 2D com buffers prontos) e o controle.
+# Mundo microscópico 2D. A simulação (moléculas, células, mutação, IA) roda na DLL simulador_micro (MicroSim);
+# o catálogo de possibilidades vem da DLL simulador_genesis (Genesis); o planeta, da simulador_core.
+# Aqui só entra o desenho (MultiMesh 2D com buffers prontos) e o controle.
 # Entra pelo botão "Microscópio" (ou zoom máximo sobre a água); sai pelo botão ou afastando o zoom.
 
 const CAM_MIN := 0.35
-const CAM_MAX := 5.0
+const CAM_MAX := 6.0
 const SAVE_M := "user://micro.dat"
 const NOMES_TIPO := ["Aleatória", "Rosa", "Amarela", "Azul", "Branca", "Verde"]
+# capacidade fixa dos MultiMesh (nunca realoca: menos risco de crash em driver fraco)
+const CAP_MOL := 4096
+const CAP_CEL := 512
+const CAP_INT := 8192
 
 var pai = null
 var ativo := false
 var sm: Object
+var gen: Object
 var camada: CanvasLayer
 var fundo: ColorRect
 var mundo: Node2D
@@ -26,7 +32,7 @@ var mt1 := Vector3(1, 0, 0)
 var mt2 := Vector3(0, 0, 1)
 var cx := 1200.0
 var cy := 750.0
-var esc := 1.3
+var esc := 2.0
 var alt_salva := 20.0
 var arrasto := 0.0
 var seed_m := -1
@@ -51,6 +57,7 @@ func _ready() -> void:
 	pai = get_parent()
 	process_priority = 100
 	sm = MicroSim.new()
+	gen = Genesis.new()
 	tam = sm.tamanho()
 	sm.iniciar(1)
 	camada = CanvasLayer.new()
@@ -68,9 +75,9 @@ func _ready() -> void:
 	fundo.material = mat
 	mundo = Node2D.new()
 	camada.add_child(mundo)
-	mm_mol = criar_mm("res://micro_mol.gdshader", false)
-	mm_cel = criar_mm("res://micro_cel.gdshader", true)
-	mm_int = criar_mm("res://micro_mol.gdshader", false)
+	mm_mol = criar_mm("res://micro_mol.gdshader", false, CAP_MOL)
+	mm_cel = criar_mm("res://micro_cel.gdshader", true, CAP_CEL)
+	mm_int = criar_mm("res://micro_int.gdshader", false, CAP_INT)
 	anel = Node2D.new()
 	anel.visible = false
 	mundo.add_child(anel)
@@ -82,7 +89,7 @@ func _ready() -> void:
 			print("SCRIPT ERROR: MICRO SIM FALHOU")
 	print("MICRO OK")
 
-func criar_mm(shader_path: String, custom: bool) -> MultiMesh:
+func criar_mm(shader_path: String, custom: bool, cap: int) -> MultiMesh:
 	var q := QuadMesh.new()
 	q.size = Vector2(1, 1)
 	var mm := MultiMesh.new()
@@ -90,6 +97,8 @@ func criar_mm(shader_path: String, custom: bool) -> MultiMesh:
 	mm.use_colors = true
 	mm.use_custom_data = custom
 	mm.mesh = q
+	mm.instance_count = cap
+	mm.visible_instance_count = 0
 	var no := MultiMeshInstance2D.new()
 	no.multimesh = mm
 	var m := ShaderMaterial.new()
@@ -114,8 +123,11 @@ func testar() -> bool:
 	var d: PackedFloat32Array = t.exportar()
 	var u = MicroSim.new()
 	var salvo: bool = u.importar(42, d)
+	var g = Genesis.new()
+	var cat_ok: bool = int(g.total()) >= 400
 	print("micro: ", t.resumo(), " buffers ", a.size(), "/", b.size(), "/", c.size())
-	return a.size() % 12 == 0 and b.size() % 16 == 0 and c.size() % 12 == 0 and salvo
+	print(g.resumo())
+	return a.size() % 12 == 0 and b.size() % 16 == 0 and c.size() % 12 == 0 and salvo and cat_ok
 
 func criar_botao() -> void:
 	botao = Button.new()
@@ -135,7 +147,7 @@ func criar_botao() -> void:
 	op_tipo.position = Vector2(12, 156)
 	info_lbl = Label.new()
 	info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info_lbl.custom_minimum_size = Vector2(360, 0)
+	info_lbl.custom_minimum_size = Vector2(380, 0)
 	info_lbl.add_theme_font_size_override("font_size", 12)
 	info_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_lbl.visible = false
@@ -154,7 +166,7 @@ func entrar() -> void:
 	var d: Vector3 = pai.dir_cam()
 	var nivel := (float(pai.sim.nivel_mar_raio()) - 100.0) / 5.0
 	if float(pai.sim.altura_em(d)) >= nivel:
-		pai.aviso = "Chegue sobre a água para ver o mundo microscópico"
+		pai.aviso = "Chegue sobre o líquido para ver o mundo microscópico"
 		return
 	mdir = d
 	var up := Vector3(0, 1, 0) if absf(d.y) < 0.95 else Vector3(1, 0, 0)
@@ -165,13 +177,14 @@ func entrar() -> void:
 		sm.iniciar(seed_m)
 		cx = tam.x * 0.5
 		cy = tam.y * 0.5
-		esc = 1.3
+		esc = 2.0
 		sel = -1
 		carregar()
 	pai.alt = alt_salva
 	ativo = true
 	camada.visible = true
-	get_viewport().disable_3d = true
+	# esconde o planeta 3D (não desliga o render 3D: mais estável em driver fraco)
+	pai.visible = false
 	pai.set_process(false)
 	botao.text = "Voltar ao planeta"
 	op_tipo.visible = true
@@ -185,7 +198,7 @@ func sair(planeta: bool = true) -> void:
 	ativo = false
 	camada.visible = false
 	anel.visible = false
-	get_viewport().disable_3d = false
+	pai.visible = true
 	pai.set_process(true)
 	if planeta:
 		var dr := (mdir * 100.0 + mt1 * ((cx - tam.x * 0.5) * 0.01) + mt2 * ((cy - tam.y * 0.5) * 0.01)).normalized()
@@ -342,22 +355,21 @@ func _process(delta: float) -> void:
 		if sel >= 0:
 			info_lbl.text = str(sm.info(sel))
 		else:
-			info_lbl.text = "Ferramenta Olhar: clique numa célula para ver genes, interior e o último erro de mutação."
+			info_lbl.text = "Ferramenta Olhar: clique numa célula para ver genes, interior e o último erro de cópia.\n\n" + str(pai.sim.sabor_texto()) + "\nÚltimo evento: " + str(pai.sim.ultimo_evento()) + "\n\n" + str(gen.resumo())
 
-func aplicar(mm: MultiMesh, buf: PackedFloat32Array, passo: int) -> void:
-	var n := buf.size() / passo
-	if mm.instance_count != n:
-		mm.instance_count = n
-	if n > 0:
-		mm.buffer = buf
+func aplicar(mm: MultiMesh, buf: PackedFloat32Array, passo: int, cap: int) -> void:
+	var n := mini(buf.size() / passo, cap)
+	buf.resize(cap * passo)
+	mm.buffer = buf
+	mm.visible_instance_count = n
 
 func desenhar(tela: Vector2) -> void:
 	var m := 100.0 / esc
 	var a := Vector2(cx, cy) - tela * 0.5 / esc - Vector2(m, m)
 	var b := Vector2(cx, cy) + tela * 0.5 / esc + Vector2(m, m)
-	aplicar(mm_mol, sm.render_mol(a.x, a.y, b.x, b.y), 12)
-	aplicar(mm_cel, sm.render_cel(a.x, a.y, b.x, b.y), 16)
-	aplicar(mm_int, sm.render_int(a.x, a.y, b.x, b.y), 12)
+	aplicar(mm_mol, sm.render_mol(a.x, a.y, b.x, b.y), 12, CAP_MOL)
+	aplicar(mm_cel, sm.render_cel(a.x, a.y, b.x, b.y), 16, CAP_CEL)
+	aplicar(mm_int, sm.render_int(a.x, a.y, b.x, b.y), 12, CAP_INT)
 	if sel >= 0:
 		var p: Vector3 = sm.pos_celula(sel)
 		if p.z > 0.0:
