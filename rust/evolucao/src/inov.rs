@@ -423,6 +423,10 @@ pub fn aplicar(i: &Inov, genes: &mut [f32; NG], comp: &mut u16) {
 mod testes {
     use super::*;
 
+    fn l_by_name(n: &str) -> &'static Inov {
+        lista().iter().find(|i| i.nome == n).unwrap_or_else(|| panic!("sem inovacao {}", n))
+    }
+
     #[test]
     fn lista_grande_e_coerente() {
         let l = lista();
@@ -457,31 +461,31 @@ mod testes {
     #[test]
     fn requisitos_fazem_sentido() {
         let genes = [1.0f32; NG];
-        let exp0 = [0.0f32; N_EXP];
-        let afin = [1.0, 0.0, 0.0, 0.0];
-        let mut c = CtxCel { genes: &genes, comp: 0, exp: &exp0, tem: &[], reino: RB_CEL, solv: SV_POLAR, afin: &afin };
+        let exp_zero = [0.0f32; N_EXP];
+        let mut exp1 = [0.0f32; N_EXP];
+        exp1[E_APERTO] = 10.0;
+        exp1[E_ESCASSEZ] = 99.0;
+        let afin = [1.0f32, 0.0, 0.0, 0.0];
+        let mut c = CtxCel { genes: &genes, comp: 0, exp: &exp_zero, tem: &[], reino: RB_CEL, solv: SV_POLAR, afin: &afin };
         let adesao = l_by_name("Moléculas de adesão");
         // sem ter sentido aperto, não há adesão
         assert!(!elegivel(adesao, &c));
-        let mut exp1 = [0.0f32; N_EXP];
-        exp1[E_APERTO] = 10.0;
         c.exp = &exp1;
         assert!(elegivel(adesao, &c));
         // série: o nível II só depois do I
+        let m1 = l_by_name("Membrana reforçada I");
         let m2 = l_by_name("Membrana reforçada II");
         assert!(!elegivel(m2, &c));
-        let m1 = l_by_name("Membrana reforçada I");
         let tem = [m1.id];
         c.tem = &tem;
         assert!(elegivel(m2, &c));
         assert!(!elegivel(m1, &c));
         // planta não ganha fagocitose (mutação de célula animal)
-        c.reino = RB_PLANTA;
-        exp1[E_ESCASSEZ] = 99.0;
         let fag = l_by_name("Fagocitose I");
+        c.tem = &[];
+        c.reino = RB_PLANTA;
         assert!(!elegivel(fag, &c));
         c.reino = RB_CEL;
-        c.exp = &exp1;
         assert!(elegivel(fag, &c));
     }
 
@@ -489,14 +493,14 @@ mod testes {
     fn solvente_importa() {
         let genes = [1.0f32; NG];
         let exp = [50.0f32; N_EXP];
-        let afin_acido = [0.0, 1.0, 0.0, 0.0];
+        let afin_acido = [0.0f32, 1.0, 0.0, 0.0];
+        let afin_misto = [0.5f32, 1.0, 0.0, 0.0];
         let c = CtxCel { genes: &genes, comp: 0, exp: &exp, tem: &[], reino: RB_CEL, solv: SV_ACIDO, afin: &afin_acido };
         // parede de celulose só existe para quem tem química de água
         assert!(!elegivel(l_by_name("Parede de celulose"), &c));
         assert!(elegivel(l_by_name("Parede mineral"), &c));
         // depois de sentir água (afinidade polar), passa a poder
-        let afin_misto = [0.5, 1.0, 0.0, 0.0];
-        let c2 = CtxCel { afin: &afin_misto, ..c };
+        let c2 = CtxCel { genes: &genes, comp: 0, exp: &exp, tem: &[], reino: RB_CEL, solv: SV_ACIDO, afin: &afin_misto };
         assert!(elegivel(l_by_name("Parede de celulose"), &c2));
     }
 
@@ -505,12 +509,15 @@ mod testes {
         let mut rng = Rng::novo(3);
         let mut genes = [1.0f32; NG];
         let exp = [30.0f32; N_EXP];
-        let afin = [1.0, 0.0, 0.0, 0.0];
+        let afin = [1.0f32, 0.0, 0.0, 0.0];
         let mut comp = 0u16;
         let mut tem: Vec<u16> = Vec::new();
         for _ in 0..200 {
-            let c = CtxCel { genes: &genes, comp, exp: &exp, tem: &tem, reino: RB_CEL, solv: SV_POLAR, afin: &afin };
-            if let Some(id) = sortear(&mut rng, &c) {
+            let escolha = {
+                let c = CtxCel { genes: &genes, comp, exp: &exp, tem: &tem, reino: RB_CEL, solv: SV_POLAR, afin: &afin };
+                sortear(&mut rng, &c)
+            };
+            if let Some(id) = escolha {
                 let i = por_id(id).unwrap();
                 aplicar(i, &mut genes, &mut comp);
                 tem.push(id);
@@ -522,9 +529,5 @@ mod testes {
         s.sort();
         s.dedup();
         assert_eq!(s.len(), tem.len(), "ganhou a mesma inovacao duas vezes");
-    }
-
-    fn l_by_name(n: &str) -> &'static Inov {
-        lista().iter().find(|i| i.nome == n).unwrap_or_else(|| panic!("sem inovacao {}", n))
     }
 }
