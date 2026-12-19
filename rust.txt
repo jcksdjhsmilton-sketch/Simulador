@@ -1,1 +1,1 @@
-rust: success | commit 8d47aaf | 22:31:57
+rust: success | commit cefdc9a | 22:32:03
