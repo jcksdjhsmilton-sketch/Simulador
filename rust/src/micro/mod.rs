@@ -1,9 +1,10 @@
 //! Mundo microscópico 2D, dividido em arquivos pequenos: tipos, base, núcleo, IA (ia), pensamento e
-//! textos (vida), interação, evolução (organelas e listas grandes) e a ponte com o Godot.
+//! textos (vida), interação, evolução (organelas e listas grandes), edição pelo menu e a ponte com o Godot.
 //! Aqui ficam as constantes e a célula; os outros arquivos entram por `pub use`.
 pub use godot::prelude::*;
 
 pub mod base;
+pub mod edicao;
 pub mod evolucao;
 pub mod ia;
 pub mod interacao;
@@ -13,6 +14,7 @@ pub mod tipos;
 pub mod vida;
 
 pub use base::*;
+pub use edicao::*;
 pub use evolucao::*;
 pub use nucleo::*;
 pub use tipos::*;
@@ -261,5 +263,37 @@ mod testes {
         }
         w.avancar(0.2);
         assert!(w.cel.iter().any(|c| c.viva && c.ncel == 2), "as células deveriam se juntar");
+    }
+
+    #[test]
+    fn menu_edita_celula_e_desenha_organelas() {
+        let mut w = MicroMundo::novo(5);
+        w.criar_celula(1200.0, 750.0);
+        w.cel[0].meio = 0;
+        w.cel[0].planta = false;
+        let id = w.cel[0].id;
+        assert_eq!(w.alternar_org(id, O_MITO), 1);
+        assert!(org_tem(&w.cel[0], O_MITO));
+        assert_eq!(w.alternar_org(id, O_MITO), 0);
+        assert!(!org_tem(&w.cel[0], O_MITO));
+        // lista do olho (linha animal, qualquer meio)
+        assert_eq!(w.mudar_traco(id, 0, 3), 3);
+        assert_eq!(w.cel[0].prog[0], 3);
+        assert_eq!(w.mudar_traco(id, 0, -10), 0);
+        // traço de ácido não entra numa célula que nasceu na água
+        let acido = TRACOS.iter().position(|t| t.nome == "Vida em ácido").unwrap();
+        assert_eq!(w.mudar_traco(id, acido, 1), -1);
+        assert_eq!(w.mudar_colonia(id, 5), 6);
+        assert!(org_tem(&w.cel[0], O_ADESAO));
+        for o in 0..N_ORG {
+            if !org_tem(&w.cel[0], o) {
+                w.alternar_org(id, o);
+            }
+        }
+        let b = w.render_org(0.0, 0.0, LARG, ALT);
+        assert_eq!(b.len() % (16 * 64), 0);
+        assert!(b.iter().any(|v| *v != 0.0));
+        assert_eq!(w.render_cel_v2(0.0, 0.0, LARG, ALT).len() % (16 * 64), 0);
+        assert_eq!(w.dados_celula(id).len(), 8);
     }
 }
