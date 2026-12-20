@@ -1,0 +1,120 @@
+//! Ponte com o Godot: expõe o mundo microscópico como classe da DLL.
+use super::*;
+
+#[derive(GodotClass)]
+#[class(init)]
+pub struct MicroSim {
+    m: MicroMundo,
+}
+
+#[godot_api]
+impl MicroSim {
+    #[func]
+    fn iniciar(&mut self, seed: i64) {
+        self.m = MicroMundo::novo(seed as u64);
+    }
+
+    #[func]
+    fn tamanho(&self) -> Vector2 {
+        Vector2::new(LARG, ALT)
+    }
+
+    #[func]
+    fn avancar(&mut self, dt: f32) {
+        self.m.avancar(dt);
+    }
+
+    #[func]
+    fn set_amb(&mut self, temp: f32, mutacao: f32) {
+        self.m.temp = temp;
+        self.m.mutacao = mutacao;
+    }
+
+    /// colônias que viraram animal (2) ou planta (3) desde a última chamada
+    #[func]
+    fn tomar_promocoes(&mut self) -> PackedInt32Array {
+        let v: Vec<i32> = self.m.promocoes.drain(..).map(|t| t as i32).collect();
+        PackedInt32Array::from(v.as_slice())
+    }
+
+    /// meio líquido do planeta (0 água, 1 ácido sulfúrico, 2 amônia, 3 metano, 4 salmoura)
+    #[func]
+    fn set_meio(&mut self, meio: i32) {
+        let m = (meio.max(0) as usize % N_MEIO) as u8;
+        self.m.meio = m;
+        for c in self.m.cel.iter_mut() {
+            if c.n_mut == 0 {
+                c.meio = m;
+            }
+        }
+    }
+
+    #[func]
+    fn render_mol(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.m.render_mol(x0, y0, x1, y1).as_slice())
+    }
+
+    #[func]
+    fn render_cel(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.m.render_cel(x0, y0, x1, y1).as_slice())
+    }
+
+    #[func]
+    fn render_int(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.m.render_int(x0, y0, x1, y1).as_slice())
+    }
+
+    #[func]
+    fn criar_molecula(&mut self, x: f32, y: f32, tipo: i32) {
+        self.m.criar_molecula(x, y, tipo);
+    }
+
+    #[func]
+    fn criar_celula(&mut self, x: f32, y: f32) -> bool {
+        self.m.criar_celula(x, y)
+    }
+
+    #[func]
+    fn remover(&mut self, x: f32, y: f32, r: f32) -> i32 {
+        self.m.remover(x, y, r)
+    }
+
+    fn escolher(&self, x: f32, y: f32) -> i64 {
+        match self.m.escolher(x, y) {
+            Some(id) => id as i64,
+            None => -1,
+        }
+    }
+
+    #[func]
+    fn info(&self, id: i64) -> GString {
+        GString::from(self.m.info(id as u32).as_str())
+    }
+
+    /// (x, y, raio); raio negativo = célula não existe mais
+    #[func]
+    fn pos_celula(&self, id: i64) -> Vector3 {
+        match self.m.achar(id as u32) {
+            Some(c) => Vector3::new(c.x, c.y, c.raio()),
+            None => Vector3::new(0.0, 0.0, -1.0),
+        }
+    }
+
+    #[func]
+    fn resumo(&self) -> GString {
+        GString::from(self.m.resumo().as_str())
+    }
+
+    #[func]
+    fn exportar(&self) -> PackedFloat32Array {
+        PackedFloat32Array::from(self.m.exportar().as_slice())
+    }
+
+    #[func]
+    fn importar(&mut self, seed: i64, dados: PackedFloat32Array) -> bool {
+        if self.m.seed != seed as u64 {
+            self.m = MicroMundo::novo(seed as u64);
+        }
+        self.m.importar(dados.as_slice())
+    }
+}
