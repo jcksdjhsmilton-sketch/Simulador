@@ -1,1 +1,1 @@
-rust: rodando | commit 6f20787 | 01:18:21
+rust: rodando | commit 826b979 | 01:18:37
