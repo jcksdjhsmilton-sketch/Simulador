@@ -1,1 +1,1 @@
-rust: rodando | commit fd3267b | 02:38:51
+rust: success | commit fd3267b | 02:39:41
