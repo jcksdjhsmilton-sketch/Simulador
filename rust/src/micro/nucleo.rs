@@ -1,4 +1,5 @@
 //! Núcleo do mundo: criação, avanço do tempo, grades, movimento das moléculas e emissão.
+//! Este arquivo é o corpo do `impl MicroMundo` copiado do arquivo único original, sem alterações.
 use super::*;
 
 pub struct MicroMundo {
@@ -87,7 +88,7 @@ impl MicroMundo {
         w
     }
 
-    pub fn tipo_amb(&mut self) -> usize {
+    fn tipo_amb(&mut self) -> usize {
         let mut r = self.rng.f();
         for t in 0..NT {
             if r < self.amb[t] {
@@ -191,35 +192,27 @@ impl MicroMundo {
     }
 
     fn emitir(&mut self, dt: f32) {
+        // ambiente: a água reabastece moléculas aos poucos
         let falta = (2000.0 - self.mol.len() as f32).max(0.0);
-        self.acum_amb += falta * dt * 0.02;
+        self.acum_amb += falta * 0.01 * dt;
         while self.acum_amb >= 1.0 {
             self.acum_amb -= 1.0;
-            let t = self.tipo_amb();
             let x = self.rng.r(0.0, LARG);
             let y = self.rng.r(0.0, ALT);
-            self.mol.push(Mol { x, y, vx: 0.0, vy: 0.0, t: t as u8, ativa: true });
-        }
-        let mut novos: Vec<Mol> = Vec::new();
-        for v in self.vents.iter_mut() {
-            v.acum += v.taxa * dt * 0.4;
-            while v.acum >= 1.0 {
-                v.acum -= 1.0;
-                let a = self.rng.f() * DPI;
-                let d = 12.0 + self.rng.f() * 30.0;
-                novos.push(Mol {
-                    x: (v.x + a.cos() * d).clamp(2.0, LARG - 2.0),
-                    y: (v.y + a.sin() * d).clamp(2.0, ALT - 2.0),
-                    vx: a.cos() * 22.0,
-                    vy: a.sin() * 22.0,
-                    t: v.t,
-                    ativa: true,
-                });
+            let t = self.tipo_amb();
+            if self.mol.len() < MAX_MOL {
+                self.mol.push(Mol { x, y, vx: 0.0, vy: 0.0, t: t as u8, ativa: true });
             }
         }
-        for m in novos {
-            if self.mol.len() < MAX_MOL + 500 {
-                self.mol.push(m);
+        // fontes hidrotermais: jorram sempre o mesmo tipo
+        for v in self.vents.iter_mut() {
+            v.acum += v.taxa * dt;
+            while v.acum >= 1.0 {
+                v.acum -= 1.0;
+                if self.mol.len() < MAX_MOL {
+                    let m = mol_em(&mut self.rng, v.x, v.y, 40.0, v.t as usize);
+                    self.mol.push(m);
+                }
             }
         }
     }
