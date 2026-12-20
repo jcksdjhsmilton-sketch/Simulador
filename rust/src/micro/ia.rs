@@ -1,4 +1,4 @@
-//! O passo de cada célula: IA leve (WorldBox), metabolismo, crescimento, divisão,
+//! O passo de cada célula: movimento, alimentação, metabolismo, crescimento, divisão,
 //! adesão (formar colônia), predação com endossimbiose, dano, morte e a promoção a animal/planta.
 use super::*;
 
@@ -227,7 +227,7 @@ impl MicroMundo {
             }
         }
         if comeu > 0.0 {
-            // digestão: o rosa vira energia direto; o resto rende mais com mitocôndria
+            // digestão: rende mais com mitocôndria
             let ef = g[G_EFIC] * (1.0 + 0.4 * org_tem(&c, O_MITO) as i32 as f32);
             let ganho = comeu * 2.0 * (0.6 + 0.4 * ef) * (1.0 + 0.05 * g[G_ESTOMAGO]);
             c.energia = (c.energia + ganho).min(cap_e);
@@ -237,6 +237,20 @@ impl MicroMundo {
             let luz = (1.0 - (c.inv[3] / cap_inv.max(0.01))).clamp(0.15, 1.0);
             c.energia = (c.energia + dt * 2.2 * g[G_FOTO] * luz).min(cap_e);
         }
+
+        // ---- metabolismo: viver custa energia (colônia grande gasta mais, mitocôndria poupa) ----
+        let colonia = (c.ncel.max(1) as f32).powf(0.6);
+        let poupa = if org_tem(&c, O_MITO) { 0.75 } else { 1.0 };
+        let gasto = (0.12
+            + 0.2 * g[G_METAB] * c.m
+            + 0.03 * g[G_VISAO]
+            + 0.05 * g[G_INTEL]
+            + 0.06 * g[G_VEL]
+            + 0.03 * g[G_REGEN]
+            + 0.04 * (2.0 - g[G_FRAG]).max(0.0))
+            * colonia
+            * poupa;
+        c.energia -= gasto * dt;
 
         self.cel[i] = c;
 
@@ -263,7 +277,10 @@ impl MicroMundo {
                         let dx = o.x - c.x;
                         let dy = o.y - c.y;
                         let cont = raio + o.raio() * 0.7;
-                        if dx * dx + dy * dy < cont * cont && o.raio() < raio * 0.95 {
+                        if dx * dx + dy * dy < cont * cont
+                            && o.raio() < raio * 0.95
+                            && distancia_genes(&c.g, &o.g) >= 0.12
+                        {
                             presas.push(kk);
                         }
                     }

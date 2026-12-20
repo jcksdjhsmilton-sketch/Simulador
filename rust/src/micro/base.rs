@@ -14,7 +14,7 @@ pub fn distancia_genes(a: &[f32; NG], b: &[f32; NG]) -> f32 {
     s / NG as f32
 }
 
-fn limites(g: &mut [f32; NG]) {
+pub fn limites(g: &mut [f32; NG]) {
     for i in 0..NG {
         g[i] = g[i].clamp(0.0, 4.0);
     }
@@ -64,6 +64,7 @@ pub fn mutar(g: &mut [f32; NG], rng: &mut Rng, forca: f32) -> (usize, u8, f32, f
                 g[i] = antes * (1.0 + rng.n() * 0.35 * forca) + rng.n() * 0.05 * forca;
             }
             2 => {
+                // agressividade não troca de valor de uma vez (predador não nasce do nada)
                 let mut j = rng.i(NG);
                 if j == G_AGRES || i == G_AGRES {
                     j = i;

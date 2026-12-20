@@ -28,7 +28,7 @@ impl Rng {
     }
 }
 
-fn hash01(a: u32, b: u32, c: u32) -> f32 {
+pub fn hash01(a: u32, b: u32, c: u32) -> f32 {
     let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B) ^ c.wrapping_mul(0xC2B2_AE35);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -113,26 +113,30 @@ impl Cel {
     pub fn total(&self) -> f32 {
         self.inv.iter().sum()
     }
-    /// a cor da célula vem do que ela tem dentro
+    /// a cor da célula vem do que ela tem dentro; cloroplasto deixa mais verde
     pub fn cor(&self) -> [f32; 3] {
         let pal = [0.80f32, 0.86, 0.84];
         let tot = self.total();
-        if tot < 0.05 {
-            return pal;
-        }
-        let mut c = [0.0f32; 3];
-        for t in 0..NT {
-            let w = self.inv[t] / tot;
-            for k in 0..3 {
-                c[k] += w * PALETA[t][k];
+        let mut r = pal;
+        if tot >= 0.05 {
+            let mut c = [0.0f32; 3];
+            for t in 0..NT {
+                let w = self.inv[t] / tot;
+                for k in 0..3 {
+                    c[k] += w * PALETA[t][k];
+                }
             }
+            let cheio = (tot / (self.cap_inv() * 0.45)).clamp(0.0, 1.0);
+            let q = 0.4 + 0.6 * cheio;
+            r = [
+                pal[0] + (c[0] - pal[0]) * q,
+                pal[1] + (c[1] - pal[1]) * q,
+                pal[2] + (c[2] - pal[2]) * q,
+            ];
         }
-        let cheio = (tot / (self.cap_inv() * 0.45)).clamp(0.0, 1.0);
-        let q = 0.4 + 0.6 * cheio;
-        [
-            pal[0] + (c[0] - pal[0]) * q,
-            pal[1] + (c[1] - pal[1]) * q,
-            pal[2] + (c[2] - pal[2]) * q,
-        ]
+        if self.org & (1u16 << 4) != 0 {
+            r = [r[0] * 0.82, r[1] * 0.98 + 0.05, r[2] * 0.7];
+        }
+        r
     }
 }

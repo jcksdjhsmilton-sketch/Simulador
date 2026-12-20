@@ -19,6 +19,7 @@ impl MicroSim {
         Vector2::new(LARG, ALT)
     }
 
+    /// segundos de simulação (já multiplicados pela velocidade do jogo)
     #[func]
     fn avancar(&mut self, dt: f32) {
         self.m.avancar(dt);
@@ -37,7 +38,7 @@ impl MicroSim {
         PackedInt32Array::from(v.as_slice())
     }
 
-    /// meio líquido do planeta (0 água, 1 ácido sulfúrico, 2 amônia, 3 metano, 4 salmoura)
+    /// meio líquido do mundo (0 água, 1 ácido sulfúrico, 2 amônia, 3 metano, 4 salmoura)
     #[func]
     fn set_meio(&mut self, meio: i32) {
         let m = (meio.max(0) as usize % N_MEIO) as u8;
@@ -79,6 +80,8 @@ impl MicroSim {
         self.m.remover(x, y, r)
     }
 
+    /// id da célula sob o ponto, ou -1
+    #[func]
     fn escolher(&self, x: f32, y: f32) -> i64 {
         match self.m.escolher(x, y) {
             Some(id) => id as i64,
@@ -112,9 +115,12 @@ impl MicroSim {
 
     #[func]
     fn importar(&mut self, seed: i64, dados: PackedFloat32Array) -> bool {
-        if self.m.seed != seed as u64 {
-            self.m = MicroMundo::novo(seed as u64);
+        let mut w = MicroMundo::novo(seed as u64);
+        if w.importar(dados.as_slice()) {
+            self.m = w;
+            true
+        } else {
+            false
         }
-        self.m.importar(dados.as_slice())
     }
 }

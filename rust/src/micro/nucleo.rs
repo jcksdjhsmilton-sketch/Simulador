@@ -1,5 +1,4 @@
 //! Núcleo do mundo: criação, avanço do tempo, grades, movimento das moléculas e emissão.
-//! Este arquivo é o corpo do `impl MicroMundo` copiado do arquivo único original, sem alterações.
 use super::*;
 
 pub struct MicroMundo {
@@ -88,7 +87,7 @@ impl MicroMundo {
         w
     }
 
-    fn tipo_amb(&mut self) -> usize {
+    pub fn tipo_amb(&mut self) -> usize {
         let mut r = self.rng.f();
         for t in 0..NT {
             if r < self.amb[t] {
