@@ -40,7 +40,7 @@ pub struct Traco {
     pub estagios: &'static [&'static str],
 }
 
-pub const NTR: usize = 18;
+pub const NTR: usize = 19;
 pub static TRACOS: [Traco; NTR] = [
     Traco { nome: "Olho", gene: G_VISAO, efeito: 0.06, linha: 1, meios: TODOS, estagios: &[
         "proteína sensível à luz", "opsina instável", "opsina estável", "mancha de pigmento", "mancha escura dupla",
