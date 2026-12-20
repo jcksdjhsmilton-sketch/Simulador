@@ -113,6 +113,7 @@ func _desenhar_anel() -> void:
 func testar() -> bool:
 	var t = MicroSim.new()
 	t.iniciar(42)
+	t.set_meio(0)
 	for i in 8:
 		t.criar_celula(500.0 + i * 120.0, 600.0)
 	for i in 300:
@@ -121,11 +122,12 @@ func testar() -> bool:
 	var b: PackedFloat32Array = t.render_cel(0, 0, 2400, 1500)
 	var c: PackedFloat32Array = t.render_int(0, 0, 2400, 1500)
 	var d: PackedFloat32Array = t.exportar()
+	var pr: PackedInt32Array = t.tomar_promocoes()
 	var u = MicroSim.new()
 	var salvo: bool = u.importar(42, d)
 	var g = Genesis.new()
 	var cat_ok: bool = int(g.total()) >= 400
-	print("micro: ", t.resumo(), " buffers ", a.size(), "/", b.size(), "/", c.size())
+	print("micro: ", t.resumo(), " buffers ", a.size(), "/", b.size(), "/", c.size(), " promocoes ", pr.size())
 	print(g.resumo())
 	return a.size() % 12 == 0 and b.size() % 16 == 0 and c.size() % 12 == 0 and salvo and cat_ok
 
@@ -362,7 +364,7 @@ func _process(delta: float) -> void:
 		if sel >= 0:
 			info_lbl.text = str(sm.info(sel))
 		else:
-			info_lbl.text = "Ferramenta Olhar: clique numa célula para ver genes, interior e o último erro de cópia.\n\n" + str(pai.sim.sabor_texto()) + "\nÚltimo evento: " + str(pai.sim.ultimo_evento()) + "\n\n" + str(gen.resumo())
+			info_lbl.text = "Ferramenta Olhar: clique numa célula para ver genes, organelas, adaptações e o último erro de cópia.\n\n" + str(pai.sim.sabor_texto()) + "\nÚltimo evento: " + str(pai.sim.ultimo_evento()) + "\n\n" + str(gen.resumo())
 
 func aplicar(mm: MultiMesh, buf: PackedFloat32Array, passo: int, cap: int) -> void:
 	var n := mini(buf.size() / passo, cap)
@@ -380,11 +382,13 @@ func desenhar(tela: Vector2) -> void:
 	if sel >= 0:
 		var p: Vector3 = sm.pos_celula(sel)
 		if p.z > 0.0:
-			
-			
-			
+			anel.position = Vector2(p.x, p.y)
+			var r: float = p.z * 1.15
+			anel.scale = Vector2(r, r)
+			anel.visible = true
+			anel.queue_redraw()
 		else:
 			sel = -1
-			
+			anel.visible = false
 	else:
-		
+		anel.visible = false
