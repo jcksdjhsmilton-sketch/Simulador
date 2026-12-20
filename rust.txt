@@ -1,1 +1,1 @@
-rust: success | commit da3d2f5 | 22:34:05
+rust: rodando | commit 0022a7b | 01:18:00
