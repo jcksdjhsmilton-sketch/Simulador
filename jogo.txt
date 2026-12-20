@@ -1,1 +1,38 @@
-jogo: success | commit 9652f40 | 01:20:47
+jogo: failure | commit 4a5d8cb | 01:21:29
+SCRIPT ERROR: Parse Error: Expected indented block after "if" block.
+          at: GDScript::reload (res://micro.gd:382)
+ERROR: Failed to load script "res://micro.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript.cpp:3022)
+	update_script_paths_documentation: step 1: micro.gd
+update_script_paths_documentation: end
+loading_editor_layout: begin: Loading editor steps: 5
+	loading_editor_layout: step 0: Loading editor layout...
+loading_editor_layout: end
+--
+SCRIPT ERROR: Parse Error: Expected indented block after "if" block.
+          at: GDScript::reload (res://micro.gd:382)
+ERROR: Failed to load script "res://micro.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript.cpp:3022)
+chunks 40 fino true agua_chunks 40 agua 0.76 raio 102.90 removidos 17
+SMOKE OK
+---
+SCRIPT ERROR: Parse Error: Expected indented block after "if" block.
+          at: GDScript::reload (res://micro.gd:382)
+ERROR: Failed to load script "res://micro.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript.cpp:3022)
+	update_script_paths_documentation: step 1: micro.gd
+update_script_paths_documentation: end
+loading_editor_layout: begin: Loading editor steps: 5
+	loading_editor_layout: step 0: Loading editor layout...
+loading_editor_layout: end
+Initialize godot-rust (API v4.4.stable.official, runtime v4.4.1.stable.official, safeguards strict)
+Initialize godot-rust (API v4.4.stable.official, runtime v4.4.1.stable.official, safeguards strict)
+Initialize godot-rust (API v4.4.stable.official, runtime v4.4.1.stable.official, safeguards strict)
+Godot Engine v4.4.1.stable.official.49a5bc7b6 - https://godotengine.org
+
+SCRIPT ERROR: Parse Error: Expected indented block after "if" block.
+          at: GDScript::reload (res://micro.gd:382)
+ERROR: Failed to load script "res://micro.gd" with error "Parse error".
+   at: load (modules/gdscript/gdscript.cpp:3022)
+chunks 40 fino true agua_chunks 40 agua 0.76 raio 102.90 removidos 17
+SMOKE OK
