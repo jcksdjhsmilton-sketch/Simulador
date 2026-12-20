@@ -87,7 +87,7 @@ func _ready() -> void:
 			print("MICRO SIM OK")
 		else:
 			print("SCRIPT ERROR: MICRO SIM FALHOU")
-	print("MICRO OK")
+		print("MICRO OK")
 
 func criar_mm(shader_path: String, custom: bool, cap: int) -> MultiMesh:
 	var q := QuadMesh.new()
@@ -175,11 +175,11 @@ func entrar() -> void:
 	if seed_m != int(pai.seed_atual):
 		seed_m = int(pai.seed_atual)
 		sm.iniciar(seed_m)
-		cx = tam.x * 0.5
-		cy = tam.y * 0.5
-		esc = 2.0
-		sel = -1
-		carregar()
+	cx = tam.x * 0.5
+	cy = tam.y * 0.5
+	esc = 2.0
+	sel = -1
+	carregar()
 	pai.alt = alt_salva
 	ativo = true
 	camada.visible = true
@@ -207,8 +207,8 @@ func sair(planeta: bool = true) -> void:
 		pai.alt = 2.5
 	if botao != null:
 		botao.text = "Microscópio"
-		op_tipo.visible = false
-		info_lbl.visible = false
+	op_tipo.visible = false
+	info_lbl.visible = false
 
 func guardar() -> void:
 	if seed_m < 0:
@@ -343,6 +343,13 @@ func _process(delta: float) -> void:
 	var vel: float = pai.vel
 	if vel > 0.0:
 		sm.avancar(minf(delta, 0.1) * vel)
+		for tp in sm.tomar_promocoes():
+			var r: int = int(pai.sim.semear(mdir, tp))
+			var nome := "ANIMAL" if tp == 2 else "PLANTA"
+			if r == 0:
+				pai.aviso = "Uma colônia virou %s e foi para o planeta!" % nome
+			else:
+				pai.aviso = "Uma colônia virou %s, mas não coube aqui no planeta." % nome
 	desenhar(tela)
 	t_save += delta
 	if t_save > 60.0:
@@ -373,12 +380,11 @@ func desenhar(tela: Vector2) -> void:
 	if sel >= 0:
 		var p: Vector3 = sm.pos_celula(sel)
 		if p.z > 0.0:
-			anel.visible = true
-			anel.position = Vector2(p.x, p.y)
-			anel.scale = Vector2(p.z * 1.05, p.z * 1.05)
-			anel.queue_redraw()
+			
+			
+			
 		else:
 			sel = -1
-			anel.visible = false
+			
 	else:
-		anel.visible = false
+		
