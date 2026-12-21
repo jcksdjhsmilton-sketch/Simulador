@@ -1,1 +1,1 @@
-v1.9 - organelas visiveis e menu da celula
+v1.9.1 - celulas nao somem no zoom, fundo mais limpo
