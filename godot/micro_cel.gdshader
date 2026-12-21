@@ -1,8 +1,8 @@
 shader_type canvas_item;
-// Célula vista de cima, plana e translúcida (como nas fotos): membrana fina, citoplasma granulado,
-// organelas (mais quando tem energia), núcleo(s) e, por cima (outro MultiMesh), as moléculas de dentro.
-// cor.rgb = mistura das moléculas que a célula tem dentro; cor.a = saúde
-// dado: x = tamanho do núcleo, y = progresso da divisão, z = semente, w = energia
+// Celula vista de cima, plana e translucida (como nas fotos): membrana fina, citoplasma granulado
+// e nucleo(s). As organelas vem por cima (micro_org) e depois as moleculas de dentro.
+// cor.rgb = mistura das moleculas que a celula tem dentro; cor.a = saude
+// dado: x = tamanho do nucleo (negativo = sem a organela Nucleo), y = divisao, z = semente, w = energia
 varying vec4 cor;
 varying vec4 dado;
 void vertex() {
@@ -43,22 +43,10 @@ void fragment() {
 	// citoplasma granulado
 	float g1 = vn(p * 9.0 + seed * 31.0);
 	float g2 = vn(p * 24.0 - seed * 17.0);
-	vec3 cito = corpo * (0.94 + 0.10 * g1);
-	cito = mix(cito, corpo * 0.78, smoothstep(0.55, 0.85, g2) * 0.4);
-	// organelas (vesiculas): mais ativas quando a celula tem energia
-	float org = 0.0;
-	for (int i = 0; i < 8; i++) {
-		float fi = float(i);
-		vec2 c = (vec2(h21(vec2(seed * 7.0 + fi, 1.3)), h21(vec2(seed * 5.0 + fi, 9.1))) - 0.5) * 1.5 * r0;
-		c.x += sign(c.x) * s * step(0.0001, div);
-		float rad = 0.030 + 0.030 * h21(vec2(fi, seed));
-		float act = step(fi, 2.0 + 5.0 * en);
-		float dd = length((p - c) * vec2(1.0, 1.5)) - rad;
-		org = max(org, (1.0 - smoothstep(-0.004, 0.010, dd)) * act);
-	}
-	vec3 orgc = corpo * 0.60 + vec3(0.07, 0.04, 0.0);
-	vec3 c = mix(cito, orgc, org * 0.9);
-	// nucleo(s)
+	vec3 c = corpo * (0.94 + 0.10 * g1);
+	c = mix(c, corpo * 0.78, smoothstep(0.55, 0.85, g2) * 0.4);
+	// nucleo(s): completo (envelope e nucleolo) ou nucleoide primitivo
+	bool tem_n = dado.x > 0.0;
 	vec2 off = (vec2(h21(vec2(seed, 1.0)), h21(vec2(seed, 2.0))) - 0.5) * 0.08;
 	vec2 n1 = vec2(s, 0.0) + off;
 	vec2 n2 = vec2(-s, 0.0) + off;
@@ -66,14 +54,18 @@ void fragment() {
 	float l2 = length(p - n2);
 	float dn = min(l1, l2);
 	vec2 nc = l1 < l2 ? n1 : n2;
-	float rn = r0 * dado.x * 1.5;
+	float rn = r0 * abs(dado.x) * (tem_n ? 1.5 : 0.8);
 	float nuc = 1.0 - smoothstep(rn - 0.010, rn + 0.010, dn);
-	vec3 ncol = corpo * 0.45 + vec3(0.06, 0.035, 0.02);
+	vec3 ncol = tem_n ? corpo * 0.45 + vec3(0.06, 0.035, 0.02) : corpo * 0.72;
 	vec3 nin = mix(ncol * 1.3, ncol, smoothstep(0.0, rn, dn));
-	c = mix(c, nin, nuc);
-	float nucleolo = 1.0 - smoothstep(rn * 0.28, rn * 0.36, length(p - nc - vec2(0.15, 0.1) * rn));
-	c = mix(c, ncol * 0.65, nucleolo * nuc * 0.8);
-	c += (1.0 - smoothstep(0.0, rn * 0.22, length(p - nc - vec2(-0.3, -0.3) * rn))) * 0.22 * nuc;
+	c = mix(c, nin, nuc * (tem_n ? 1.0 : 0.6));
+	if (tem_n) {
+		float env = 1.0 - smoothstep(0.004, 0.016, abs(dn - rn - 0.012));
+		c = mix(c, ncol * 0.55, env * 0.9);
+		float nucleolo = 1.0 - smoothstep(rn * 0.28, rn * 0.36, length(p - nc - vec2(0.15, 0.1) * rn));
+		c = mix(c, ncol * 0.65, nucleolo * nuc * 0.8);
+		c += (1.0 - smoothstep(0.0, rn * 0.22, length(p - nc - vec2(-0.3, -0.3) * rn))) * 0.22 * nuc;
+	}
 	// membrana: contorno escuro fino + halo claro por dentro
 	float anel = 1.0 - smoothstep(0.0, 0.030, dentro);
 	c = mix(c, corpo * 0.50, anel * 0.75);

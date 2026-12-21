@@ -1,16 +1,18 @@
 extends Node3D
 # Mundo microscópico 2D. A simulação (moléculas, células, mutação, IA) roda na DLL simulador_micro (MicroSim);
 # o catálogo de possibilidades vem da DLL simulador_genesis (Genesis); o planeta, da simulador_core.
-# Aqui só entra o desenho (MultiMesh 2D com buffers prontos) e o controle.
+# Aqui só entra o desenho (MultiMesh 2D com buffers prontos), o menu da célula e o controle.
 # Entra pelo botão "Microscópio" (ou zoom máximo sobre a água); sai pelo botão ou afastando o zoom.
 
 const CAM_MIN := 0.35
 const CAM_MAX := 6.0
 const SAVE_M := "user://micro.dat"
 const NOMES_TIPO := ["Aleatória", "Rosa", "Amarela", "Azul", "Branca", "Verde"]
+const NOMES_MEIO := ["Água", "Ácido sulfúrico", "Amônia", "Metano", "Salmoura"]
 # capacidade fixa dos MultiMesh (nunca realoca: menos risco de crash em driver fraco)
 const CAP_MOL := 4096
 const CAP_CEL := 512
+const CAP_ORG := 8192
 const CAP_INT := 8192
 
 var pai = null
@@ -23,10 +25,27 @@ var mundo: Node2D
 var anel: Node2D
 var mm_mol: MultiMesh
 var mm_cel: MultiMesh
+var mm_org: MultiMesh
 var mm_int: MultiMesh
 var botao: Button
+var bt_cel: Button
+var bt_mundo: Button
 var op_tipo: OptionButton
+var pn_mundo: PanelContainer
 var info_lbl: Label
+# menu da célula
+var painel_cel: PanelContainer
+var pc_titulo: Label
+var pc_col: Label
+var pc_info: Label
+var pc_org: Array = []
+var pc_tr_lbl: Array = []
+var pc_tr_mais: Array = []
+var pc_tr_menos: Array = []
+var nomes_org: PackedStringArray
+var nomes_tr: PackedStringArray
+var max_est: PackedInt32Array
+
 var mdir := Vector3(0, 1, 0)
 var mt1 := Vector3(1, 0, 0)
 var mt2 := Vector3(0, 0, 1)
@@ -75,15 +94,17 @@ func _ready() -> void:
 	fundo.material = mat
 	mundo = Node2D.new()
 	camada.add_child(mundo)
+	# a ordem aqui é a ordem do desenho
 	mm_mol = criar_mm("res://micro_mol.gdshader", false, CAP_MOL)
 	mm_cel = criar_mm("res://micro_cel.gdshader", true, CAP_CEL)
+	mm_org = criar_mm("res://micro_org.gdshader", true, CAP_ORG)
 	mm_int = criar_mm("res://micro_int.gdshader", false, CAP_INT)
 	anel = Node2D.new()
 	anel.visible = false
 	mundo.add_child(anel)
 	anel.draw.connect(_desenhar_anel)
 	if "--smoke" in OS.get_cmdline_user_args():
-		if testar():
+		if testar() and testar_menu():
 			print("MICRO SIM OK")
 		else:
 			print("SCRIPT ERROR: MICRO SIM FALHOU")
@@ -131,12 +152,41 @@ func testar() -> bool:
 	print(g.resumo())
 	return a.size() % 12 == 0 and b.size() % 16 == 0 and c.size() % 12 == 0 and salvo and cat_ok
 
+# abre o menu numa célula de teste e aperta os botões (pega erro de script no CI)
+func testar_menu() -> bool:
+	var raiz := Control.new()
+	add_child(raiz)
+	criar_painel(raiz)
+	sm.criar_celula(1200.0, 750.0)
+	sel = int(sm.escolher(1200.0, 750.0))
+	if sel < 0:
+		return false
+	atualizar_painel()
+	for i in nomes_org.size():
+		_org_clique(i)
+	_tr_clique(0, 1)
+	_col_clique(5)
+	_tog_info()
+	atualizar_painel()
+	var o: PackedFloat32Array = sm.render_org(0, 0, 2400, 1500)
+	aplicar(mm_org, o, 16, CAP_ORG)
+	var ok := painel_cel.visible and o.size() > 0 and mm_org.visible_instance_count > 0
+	print("menu da celula: ", ok, " pecas ", mm_org.visible_instance_count)
+	raiz.queue_free()
+	sel = -1
+	sm.iniciar(1)
+	return ok
+
+func _botao(texto: String, acao: Callable, largura: float = 40.0) -> Button:
+	var b := Button.new()
+	b.text = texto
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(largura, 34)
+	b.pressed.connect(acao)
+	return b
+
 func criar_botao() -> void:
-	botao = Button.new()
-	botao.text = "Microscópio"
-	botao.focus_mode = Control.FOCUS_NONE
-	botao.custom_minimum_size = Vector2(150, 40)
-	botao.pressed.connect(alternar)
+	botao = _botao("Microscópio", alternar, 150.0)
 	pai.hud.add_child(botao)
 	botao.position = Vector2(12, 112)
 	op_tipo = OptionButton.new()
@@ -147,15 +197,210 @@ func criar_botao() -> void:
 	op_tipo.visible = false
 	pai.hud.add_child(op_tipo)
 	op_tipo.position = Vector2(12, 156)
+	bt_cel = _botao("Criar célula e editar", _criar_e_editar, 150.0)
+	bt_cel.visible = false
+	pai.hud.add_child(bt_cel)
+	bt_cel.position = Vector2(12, 198)
+	bt_mundo = _botao("Sobre este mundo", _tog_mundo, 150.0)
+	bt_mundo.visible = false
+	pai.hud.add_child(bt_mundo)
+	bt_mundo.position = Vector2(12, 238)
+	pn_mundo = PanelContainer.new()
+	pn_mundo.visible = false
 	info_lbl = Label.new()
 	info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info_lbl.custom_minimum_size = Vector2(380, 0)
-	info_lbl.add_theme_font_size_override("font_size", 12)
-	info_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	info_lbl.visible = false
-	pai.hud.add_child(info_lbl)
-	info_lbl.position = Vector2(12, 200)
+	info_lbl.add_theme_font_size_override("font_size", 13)
+	pn_mundo.add_child(info_lbl)
+	pai.hud.add_child(pn_mundo)
+	pn_mundo.position = Vector2(12, 278)
+	pai.status.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	pai.status.add_theme_constant_override("outline_size", 5)
+	criar_painel(pai.hud)
 
+# ---------- menu da célula ----------
+func _rotulo(texto: String, tamanho: int = 14) -> Label:
+	var l := Label.new()
+	l.text = texto
+	l.add_theme_font_size_override("font_size", tamanho)
+	return l
+
+func criar_painel(dono: Control) -> void:
+	nomes_org = sm.nomes_org()
+	nomes_tr = sm.nomes_tracos()
+	max_est = sm.estagios_max()
+	pc_org.clear()
+	pc_tr_lbl.clear()
+	pc_tr_mais.clear()
+	pc_tr_menos.clear()
+	painel_cel = PanelContainer.new()
+	painel_cel.visible = false
+	painel_cel.anchor_left = 1.0
+	painel_cel.anchor_right = 1.0
+	painel_cel.anchor_top = 0.0
+	painel_cel.anchor_bottom = 1.0
+	painel_cel.offset_left = -340.0
+	painel_cel.offset_right = -8.0
+	painel_cel.offset_top = 130.0
+	painel_cel.offset_bottom = -120.0
+	var fundo_menu := StyleBoxFlat.new()
+	fundo_menu.bg_color = Color(0.05, 0.09, 0.12, 0.94)
+	fundo_menu.set_corner_radius_all(8)
+	fundo_menu.set_content_margin_all(8.0)
+	painel_cel.add_theme_stylebox_override("panel", fundo_menu)
+	dono.add_child(painel_cel)
+	var vb := VBoxContainer.new()
+	painel_cel.add_child(vb)
+	var topo := HBoxContainer.new()
+	vb.add_child(topo)
+	pc_titulo = _rotulo("Célula", 14)
+	pc_titulo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc_titulo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	topo.add_child(pc_titulo)
+	topo.add_child(_botao("X", _fechar_painel))
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.get_v_scroll_bar().custom_minimum_size = Vector2(22, 0)
+	vb.add_child(sc)
+	var lista := VBoxContainer.new()
+	lista.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(lista)
+
+	lista.add_child(_rotulo("ORGANELAS (toque para pôr ou tirar)"))
+	for i in nomes_org.size():
+		var b := _botao(nomes_org[i], _org_clique.bind(i))
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		lista.add_child(b)
+		pc_org.append(b)
+
+	lista.add_child(HSeparator.new())
+	pc_col = _rotulo("Colônia")
+	lista.add_child(pc_col)
+	var hc := HBoxContainer.new()
+	lista.add_child(hc)
+	hc.add_child(_botao("-1", _col_clique.bind(-1), 70.0))
+	hc.add_child(_botao("+1", _col_clique.bind(1), 70.0))
+	hc.add_child(_botao("+5", _col_clique.bind(5), 70.0))
+	var regra := _rotulo("20 células viram animal; vegetal com 15 vira planta", 12)
+	regra.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lista.add_child(regra)
+
+	lista.add_child(HSeparator.new())
+	lista.add_child(_rotulo("ADAPTAÇÕES (listas grandes)"))
+	for t in nomes_tr.size():
+		var h := HBoxContainer.new()
+		lista.add_child(h)
+		var l := _rotulo(nomes_tr[t], 12)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		h.add_child(l)
+		var menos := _botao("-", _tr_clique.bind(t, -1))
+		h.add_child(menos)
+		var mais := _botao("+", _tr_clique.bind(t, 1))
+		h.add_child(mais)
+		pc_tr_lbl.append(l)
+		pc_tr_menos.append(menos)
+		pc_tr_mais.append(mais)
+
+	lista.add_child(HSeparator.new())
+	lista.add_child(_botao("Ver genes e erro de cópia", _tog_info))
+	pc_info = _rotulo("", 12)
+	pc_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	pc_info.visible = false
+	lista.add_child(pc_info)
+
+func atualizar_painel() -> void:
+	if painel_cel == null:
+		return
+	if sel < 0:
+		painel_cel.visible = false
+		return
+	var d: PackedFloat32Array = sm.cel_dados(sel)
+	if d.size() < 8:
+		sel = -1
+		painel_cel.visible = false
+		return
+	painel_cel.visible = true
+	var meio: String = NOMES_MEIO[clampi(int(d[1]), 0, 4)]
+	var linhagem := "vegetal" if d[2] > 0.5 else "célula"
+	pc_titulo.text = "#%d  %s | %s | geração %d" % [sel, linhagem, meio, int(d[3])]
+	var mascara := int(d[6])
+	for i in pc_org.size():
+		var b: Button = pc_org[i]
+		var tem := (mascara & (1 << i)) != 0
+		b.text = ("[X]  " if tem else "[  ]  ") + nomes_org[i]
+		b.modulate = Color(0.65, 1.0, 0.65) if tem else Color(1, 1, 1)
+	pc_col.text = "COLÔNIA: %d célula(s)" % int(d[0])
+	var prog: PackedInt32Array = sm.progresso(sel)
+	for t in pc_tr_lbl.size():
+		var st: int = int(sm.traco_status(sel, t))
+		var l: Label = pc_tr_lbl[t]
+		var txt: String = "%s  %d/%d" % [nomes_tr[t], prog[t], max_est[t]]
+		if st == 1:
+			txt += "  (outro meio)"
+		elif st == 2:
+			txt += "  (só animal)"
+		elif st == 3:
+			txt += "  (precisa cloroplasto)"
+		if prog[t] > 0:
+			txt += "\n" + str(sm.nome_estagio(t, prog[t] - 1))
+		l.text = txt
+		l.modulate = Color(1, 1, 1, 1.0 if st == 0 else 0.45)
+		var mais: Button = pc_tr_mais[t]
+		var menos: Button = pc_tr_menos[t]
+		mais.disabled = st != 0 or prog[t] >= max_est[t]
+		menos.disabled = prog[t] <= 0
+	if pc_info.visible:
+		pc_info.text = str(sm.info(sel))
+
+func _org_clique(i: int) -> void:
+	if sel < 0:
+		return
+	var r: int = int(sm.alternar_org(sel, i))
+	if r == 1:
+		pai.aviso = "%s: adicionado" % nomes_org[i]
+	elif r == 0:
+		pai.aviso = "%s: removido" % nomes_org[i]
+	else:
+		pai.aviso = "Linhagem vegetal não ganha flagelo nem cílios"
+	atualizar_painel()
+
+func _tr_clique(t: int, delta: int) -> void:
+	if sel < 0:
+		return
+	sm.mudar_traco(sel, t, delta)
+	atualizar_painel()
+
+func _col_clique(delta: int) -> void:
+	if sel < 0:
+		return
+	var n: int = int(sm.mudar_colonia(sel, delta))
+	pai.aviso = "Colônia com %d célula(s)" % n
+	atualizar_painel()
+
+func _tog_info() -> void:
+	pc_info.visible = not pc_info.visible
+	atualizar_painel()
+
+func _tog_mundo() -> void:
+	pn_mundo.visible = not pn_mundo.visible
+	t_ui = 1.0
+
+func _fechar_painel() -> void:
+	sel = -1
+	painel_cel.visible = false
+	anel.visible = false
+
+func _criar_e_editar() -> void:
+	if not sm.criar_celula(cx, cy):
+		pai.aviso = "Limite de células"
+		return
+	sel = int(sm.escolher(cx, cy))
+	pai.aviso = "Célula criada no centro da tela"
+	atualizar_painel()
+
+# ---------- entrar e sair ----------
 func alternar() -> void:
 	if ativo:
 		sair()
@@ -190,8 +435,9 @@ func entrar() -> void:
 	pai.set_process(false)
 	botao.text = "Voltar ao planeta"
 	op_tipo.visible = true
-	info_lbl.visible = true
-	pai.aviso = "Ferramenta Molécula/Célula: clique para criar. Olhar: clique numa célula para ver os genes"
+	bt_cel.visible = true
+	bt_mundo.visible = true
+	pai.aviso = "Toque numa célula (ferramenta Olhar) para abrir o menu dela"
 
 func sair(planeta: bool = true) -> void:
 	if not ativo:
@@ -210,7 +456,11 @@ func sair(planeta: bool = true) -> void:
 	if botao != null:
 		botao.text = "Microscópio"
 	op_tipo.visible = false
-	info_lbl.visible = false
+	bt_cel.visible = false
+	bt_mundo.visible = false
+	pn_mundo.visible = false
+	sel = -1
+	painel_cel.visible = false
 
 func guardar() -> void:
 	if seed_m < 0:
@@ -246,7 +496,8 @@ func usar(tela: Vector2) -> void:
 	var f: int = pai.ferramenta
 	if f == 0:
 		sel = int(sm.escolher(w.x, w.y))
-		pai.aviso = "Célula selecionada" if sel >= 0 else "Nenhuma célula aí"
+		pai.aviso = "Edite a célula no menu à direita" if sel >= 0 else "Nenhuma célula aí"
+		atualizar_painel()
 	elif f == 1:
 		sm.criar_molecula(w.x, w.y, op_tipo.selected - 1)
 		pai.aviso = "Moléculas criadas"
@@ -358,13 +609,13 @@ func _process(delta: float) -> void:
 		t_save = 0.0
 		guardar()
 	t_ui += delta
-	if t_ui >= 0.25:
+	if t_ui >= 0.3:
 		t_ui = 0.0
 		pai.status.text = "Mundo microscópico 2D | Tempo %dx | FPS %d | Zoom %.1fx\n%s\n%s" % [int(vel), Engine.get_frames_per_second(), esc, sm.resumo(), pai.aviso]
 		if sel >= 0:
-			info_lbl.text = str(sm.info(sel))
-		else:
-			info_lbl.text = "Ferramenta Olhar: clique numa célula para ver genes, organelas, adaptações e o último erro de cópia.\n\n" + str(pai.sim.sabor_texto()) + "\nÚltimo evento: " + str(pai.sim.ultimo_evento()) + "\n\n" + str(gen.resumo())
+			atualizar_painel()
+		if pn_mundo.visible:
+			info_lbl.text = str(pai.sim.sabor_texto()) + "\nÚltimo evento: " + str(pai.sim.ultimo_evento()) + "\n\n" + str(gen.resumo())
 
 func aplicar(mm: MultiMesh, buf: PackedFloat32Array, passo: int, cap: int) -> void:
 	var n := mini(buf.size() / passo, cap)
@@ -378,17 +629,19 @@ func desenhar(tela: Vector2) -> void:
 	var b := Vector2(cx, cy) + tela * 0.5 / esc + Vector2(m, m)
 	aplicar(mm_mol, sm.render_mol(a.x, a.y, b.x, b.y), 12, CAP_MOL)
 	aplicar(mm_cel, sm.render_cel(a.x, a.y, b.x, b.y), 16, CAP_CEL)
+	aplicar(mm_org, sm.render_org(a.x, a.y, b.x, b.y), 16, CAP_ORG)
 	aplicar(mm_int, sm.render_int(a.x, a.y, b.x, b.y), 12, CAP_INT)
 	if sel >= 0:
 		var p: Vector3 = sm.pos_celula(sel)
 		if p.z > 0.0:
 			anel.position = Vector2(p.x, p.y)
-			var r: float = p.z * 1.15
+			var r: float = p.z * 1.3
 			anel.scale = Vector2(r, r)
 			anel.visible = true
 			anel.queue_redraw()
 		else:
 			sel = -1
 			anel.visible = false
+			painel_cel.visible = false
 	else:
 		anel.visible = false
