@@ -4,8 +4,8 @@ extends Node3D
 # Aqui só entra o desenho (MultiMesh 2D com buffers prontos), o menu da célula e o controle.
 # Entra pelo botão "Microscópio" (ou zoom máximo sobre a água); sai pelo botão ou afastando o zoom.
 
-const CAM_MIN := 0.35
-const CAM_MAX := 6.0
+const CAM_MAX := 7.0
+const CAM_INI := 3.0
 const SAVE_M := "user://micro.dat"
 const NOMES_TIPO := ["Aleatória", "Rosa", "Amarela", "Azul", "Branca", "Verde"]
 const NOMES_MEIO := ["Água", "Ácido sulfúrico", "Amônia", "Metano", "Salmoura"]
@@ -51,7 +51,7 @@ var mt1 := Vector3(1, 0, 0)
 var mt2 := Vector3(0, 0, 1)
 var cx := 1200.0
 var cy := 750.0
-var esc := 2.0
+var esc := 3.0
 var alt_salva := 20.0
 var arrasto := 0.0
 var seed_m := -1
@@ -126,6 +126,9 @@ func criar_mm(shader_path: String, custom: bool, cap: int) -> MultiMesh:
 	m.shader = load(shader_path) as Shader
 	no.material = m
 	mundo.add_child(no)
+	# sem isto o Godot guarda a área de desenho antiga (no canto do mapa) e some com
+	# as células quando a câmera aproxima de outro lugar
+	RenderingServer.canvas_item_set_custom_rect(no.get_canvas_item(), true, Rect2(Vector2(-600, -600), tam + Vector2(1200, 1200)))
 	return mm
 
 func _desenhar_anel() -> void:
@@ -170,7 +173,7 @@ func testar_menu() -> bool:
 	atualizar_painel()
 	var o: PackedFloat32Array = sm.render_org(0, 0, 2400, 1500)
 	aplicar(mm_org, o, 16, CAP_ORG)
-	var ok := painel_cel.visible and o.size() > 0 and mm_org.visible_instance_count > 0
+	var ok := painel_cel.visible and o.size() > 0 and mm_org.visible_instance_count > 0 and zmin() < CAM_INI
 	print("menu da celula: ", ok, " pecas ", mm_org.visible_instance_count)
 	raiz.queue_free()
 	sel = -1
@@ -188,7 +191,7 @@ func _botao(texto: String, acao: Callable, largura: float = 40.0) -> Button:
 func criar_botao() -> void:
 	botao = _botao("Microscópio", alternar, 150.0)
 	pai.hud.add_child(botao)
-	botao.position = Vector2(12, 112)
+	botao.position = Vector2(12, 128)
 	op_tipo = OptionButton.new()
 	op_tipo.focus_mode = Control.FOCUS_NONE
 	for n in NOMES_TIPO:
@@ -196,15 +199,15 @@ func criar_botao() -> void:
 	op_tipo.custom_minimum_size = Vector2(150, 36)
 	op_tipo.visible = false
 	pai.hud.add_child(op_tipo)
-	op_tipo.position = Vector2(12, 156)
+	op_tipo.position = Vector2(12, 172)
 	bt_cel = _botao("Criar célula e editar", _criar_e_editar, 150.0)
 	bt_cel.visible = false
 	pai.hud.add_child(bt_cel)
-	bt_cel.position = Vector2(12, 198)
+	bt_cel.position = Vector2(12, 214)
 	bt_mundo = _botao("Sobre este mundo", _tog_mundo, 150.0)
 	bt_mundo.visible = false
 	pai.hud.add_child(bt_mundo)
-	bt_mundo.position = Vector2(12, 238)
+	bt_mundo.position = Vector2(12, 254)
 	pn_mundo = PanelContainer.new()
 	pn_mundo.visible = false
 	info_lbl = Label.new()
@@ -213,7 +216,7 @@ func criar_botao() -> void:
 	info_lbl.add_theme_font_size_override("font_size", 13)
 	pn_mundo.add_child(info_lbl)
 	pai.hud.add_child(pn_mundo)
-	pn_mundo.position = Vector2(12, 278)
+	pn_mundo.position = Vector2(12, 294)
 	pai.status.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	pai.status.add_theme_constant_override("outline_size", 5)
 	criar_painel(pai.hud)
@@ -397,6 +400,7 @@ func _criar_e_editar() -> void:
 		pai.aviso = "Limite de células"
 		return
 	sel = int(sm.escolher(cx, cy))
+	esc = maxf(esc, CAM_INI)
 	pai.aviso = "Célula criada no centro da tela"
 	atualizar_painel()
 
@@ -424,7 +428,7 @@ func entrar() -> void:
 		sm.iniciar(seed_m)
 	cx = tam.x * 0.5
 	cy = tam.y * 0.5
-	esc = 2.0
+	esc = CAM_INI
 	sel = -1
 	carregar()
 	pai.alt = alt_salva
@@ -437,7 +441,7 @@ func entrar() -> void:
 	op_tipo.visible = true
 	bt_cel.visible = true
 	bt_mundo.visible = true
-	pai.aviso = "Toque numa célula (ferramenta Olhar) para abrir o menu dela"
+	pai.aviso = "Toque numa célula para abrir o menu dela"
 
 func sair(planeta: bool = true) -> void:
 	if not ativo:
@@ -481,11 +485,17 @@ func _notification(o: int) -> void:
 	if o == NOTIFICATION_WM_CLOSE_REQUEST and ativo:
 		guardar()
 
+# menor zoom: o mapa inteiro preenche a tela (mais que isso só vira pontinho)
+func zmin() -> float:
+	var t := get_viewport().get_visible_rect().size
+	return minf(maxf(t.x / tam.x, t.y / tam.y), 1.2)
+
 func zoom(f: float) -> void:
-	if f > 1.0 and esc <= CAM_MIN + 0.01:
+	var menor := zmin()
+	if f > 1.0 and esc <= menor + 0.01:
 		sair()
 		return
-	esc = clampf(esc / f, CAM_MIN, CAM_MAX)
+	esc = clampf(esc / f, menor, CAM_MAX)
 
 func mundo_em(tela: Vector2) -> Vector2:
 	var t := get_viewport().get_visible_rect().size
@@ -494,18 +504,22 @@ func mundo_em(tela: Vector2) -> Vector2:
 func usar(tela: Vector2) -> void:
 	var w := mundo_em(tela)
 	var f: int = pai.ferramenta
-	if f == 0:
+	if f == 0 or f == 2:
+		# tocar numa célula abre o menu (ferramenta Olhar ou Célula)
 		sel = int(sm.escolher(w.x, w.y))
-		pai.aviso = "Edite a célula no menu à direita" if sel >= 0 else "Nenhuma célula aí"
+		if sel < 0 and f == 2:
+			if sm.criar_celula(w.x, w.y):
+				sel = int(sm.escolher(w.x, w.y))
+			else:
+				pai.aviso = "Limite de células"
+		if sel >= 0:
+			pai.aviso = "Edite a célula no menu à direita"
+		elif f == 0:
+			pai.aviso = "Nenhuma célula aí"
 		atualizar_painel()
 	elif f == 1:
 		sm.criar_molecula(w.x, w.y, op_tipo.selected - 1)
 		pai.aviso = "Moléculas criadas"
-	elif f == 2:
-		if sm.criar_celula(w.x, w.y):
-			pai.aviso = "Célula criada (o interior vem da água em volta)"
-		else:
-			pai.aviso = "Limite de células"
 	else:
 		pai.aviso = "Esse tipo de vida só existe no mundo visível"
 
