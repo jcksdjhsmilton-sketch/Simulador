@@ -1,1 +1,1 @@
-v1.8.1 - corrige NTR=19 (micro compila de novo)
+v1.9 - organelas visiveis e menu da celula
